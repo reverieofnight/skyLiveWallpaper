@@ -1,0 +1,134 @@
+{
+  "contentrating": "Everyone",
+  "description": "真实天文驱动的晴天天空动态壁纸：Preetham 物理大气天空、体积薄云、HDR 太阳、真实月相与 519 颗真实亮星，按观测经纬度与真实日月星历呈现昼夜与四季变化。",
+  "file": "index.html",
+  "general": {
+    "localization": {
+      "en-us": {
+        "ui_enabled": "Enable Sunny Sky",
+        "ui_skyBackdrop": "Sky Backdrop (Cover Wallpaper)",
+        "ui_brightness": "Sun Brightness (%)",
+        "ui_intensity": "Effect Intensity (%)",
+        "ui_season": "Season",
+        "ui_season_auto": "Auto",
+        "ui_season_spring": "Spring",
+        "ui_season_summer": "Summer",
+        "ui_season_autumn": "Autumn",
+        "ui_season_winter": "Winter",
+        "ui_daylight": "Varies with Time",
+        "ui_effectTime": "Effect Time (HH:MM)",
+        "ui_latitude": "Observer Latitude (-90~90)",
+        "ui_longitude": "Observer Longitude (-180~180)"
+      },
+      "zh-chs": {
+        "ui_enabled": "开启晴天效果",
+        "ui_skyBackdrop": "天空背景（遮盖壁纸）",
+        "ui_brightness": "光效亮度（%）",
+        "ui_intensity": "特效强度（%）",
+        "ui_season": "季节",
+        "ui_season_auto": "自动",
+        "ui_season_spring": "春",
+        "ui_season_summer": "夏",
+        "ui_season_autumn": "秋",
+        "ui_season_winter": "冬",
+        "ui_daylight": "随时间变化",
+        "ui_effectTime": "特效时间（HH:MM）",
+        "ui_latitude": "观测纬度（-90~90）",
+        "ui_longitude": "观测经度（-180~180）"
+      }
+    },
+    "properties": {
+      "enabled": {
+        "index": 0,
+        "order": 100,
+        "text": "ui_enabled",
+        "type": "bool",
+        "value": true
+      },
+      "skyBackdrop": {
+        "condition": "enabled.value == true",
+        "index": 1,
+        "order": 101,
+        "text": "ui_skyBackdrop",
+        "type": "bool",
+        "value": true
+      },
+      "brightness": {
+        "condition": "enabled.value == true",
+        "index": 2,
+        "max": 200,
+        "min": 20,
+        "order": 102,
+        "step": 5,
+        "text": "ui_brightness",
+        "type": "slider",
+        "value": 100
+      },
+      "intensity": {
+        "condition": "enabled.value == true",
+        "index": 3,
+        "max": 300,
+        "min": 10,
+        "order": 103,
+        "step": 5,
+        "text": "ui_intensity",
+        "type": "slider",
+        "value": 100
+      },
+      "season": {
+        "condition": "enabled.value == true",
+        "index": 4,
+        "options": [
+          { "label": "ui_season_auto", "value": "auto" },
+          { "label": "ui_season_spring", "value": "spring" },
+          { "label": "ui_season_summer", "value": "summer" },
+          { "label": "ui_season_autumn", "value": "autumn" },
+          { "label": "ui_season_winter", "value": "winter" }
+        ],
+        "order": 104,
+        "text": "ui_season",
+        "type": "combo",
+        "value": "auto"
+      },
+      "daylight": {
+        "condition": "enabled.value == true",
+        "index": 5,
+        "order": 105,
+        "text": "ui_daylight",
+        "type": "bool",
+        "value": true
+      },
+      "effectTime": {
+        "condition": "enabled.value == true && daylight.value == false",
+        "index": 6,
+        "order": 106,
+        "text": "ui_effectTime",
+        "type": "textinput",
+        "value": "13:30"
+      },
+      "latitude": {
+        "condition": "enabled.value == true",
+        "index": 7,
+        "order": 107,
+        "text": "ui_latitude",
+        "type": "textinput",
+        "value": "35"
+      },
+      "longitude": {
+        "condition": "enabled.value == true",
+        "index": 8,
+        "order": 108,
+        "text": "ui_longitude",
+        "type": "textinput",
+        "value": "120"
+      }
+    }
+  },
+  "preview": "preview.jpg",
+  "ratingsex": "none",
+  "ratingviolence": "none",
+  "tags": ["Relaxing", "Nature"],
+  "title": "晴天 · 天空与日月",
+  "type": "Web",
+  "version": 1
+}
