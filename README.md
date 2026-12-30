@@ -1,8 +1,8 @@
-# 晴天 · 天空与日月
+# 天空动态壁纸
 
 一个独立的 Wallpaper Engine Web 动态壁纸：把主项目 [simpleWebLiveWallpaper](https://github.com/reverieofnight/simpleWebLiveWallpaper) 中被清理掉的**复杂晴天效果**完整提取出来，并以「实时物理天空 + 简约远山剪影前景」的方式呈现——真实天文驱动的物理天空、体积薄云、HDR 太阳、真实月相与亮星在画布底层实时变化，简约的远山湖景剪影覆盖在画布上方，落到山脊后的太阳、月亮与星点自然被遮挡，日出日落从山后升起与落下。
 
-**在线体验**：<https://reverieofnight.github.io/simpleSunnySkyWallpaper/>（由 GitHub Pages 自动部署）
+**在线体验**：<https://reverieofnight.github.io/skyLiveWallpaper/>（由 GitHub Pages 自动部署）
 
 ![预览](public/preview.jpg)
 
@@ -104,7 +104,7 @@ http://localhost:5173/?daylight=0&effectTime=07:05&date=2026-12-30&season=winter
 ## 项目结构
 
 ```text
-simpleSunnySkyWallpaper/
+skyLiveWallpaper/
 ├── index.html
 ├── package.json
 ├── vite.config.js
