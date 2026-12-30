@@ -11,11 +11,12 @@ import {
   DEFAULT_LONGITUDE,
 } from './weather/daylight.js';
 import { SEASON_INDEX, resolveAutoSeason } from './weather/season.js';
+import { FOREGROUND_HORIZON_Y } from './weather/skyView.js';
+import { createDebugButton, createDebugPanel, isDevDebugDefault } from './debugPanel.js';
 
 // 与 Wallpaper Engine project.json 对应的属性默认值
 const DEFAULTS = {
   enabled: true,
-  skyBackdrop: true,
   brightness: 100,
   intensity: 100,
   season: 'auto',
@@ -23,11 +24,12 @@ const DEFAULTS = {
   effectTime: '13:30',
   latitude: '35',
   longitude: '120',
+  debug: false,
 };
 
-// 与主项目一致的晴天强度到光效比例映射：10% ~ 300% 对应 6 ~ 36 的粒子比例
-const SUNNY_COUNT_MIN = 6;
-const SUNNY_COUNT_MAX = 36;
+// 与主项目一致的强度到光效比例映射：10% ~ 300% 对应 6 ~ 36 档（太阳圆盘与眩光可见度约 0.17 ~ 1）
+const SUN_VIS_MIN_STEP = 6;
+const SUN_VIS_MAX_STEP = 36;
 const BRIGHTNESS_MIN = 20;
 const BRIGHTNESS_MAX = 200;
 const INTENSITY_MIN = 10;
@@ -46,8 +48,8 @@ function toBool(raw) {
 function normalize(key, raw) {
   switch (key) {
     case 'enabled':
-    case 'skyBackdrop':
     case 'daylight':
+    case 'debug':
       return toBool(raw);
     case 'brightness': {
       const n = Number(raw);
@@ -88,7 +90,7 @@ function parseDateOnly(text) {
 const state = { ...DEFAULTS };
 let forcedDate = null;
 
-// 开发 / 预览时可用 URL 参数覆盖（?skyBackdrop=0&daylight=0&effectTime=12:00&date=2026-06-21&season=summer）
+// 开发 / 预览时可用 URL 参数覆盖（?daylight=0&effectTime=12:00&date=2026-06-21&season=summer）
 const query = new URLSearchParams(window.location.search);
 for (const key of Object.keys(DEFAULTS)) {
   if (query.has(key)) {
@@ -108,10 +110,6 @@ let lastDrawTime = 0;
 let lastPacedDraw = 0;
 let lastRefreshTime = 0;
 let destroyed = false;
-
-function isSkyBackdropActive() {
-  return state.enabled && state.skyBackdrop;
-}
 
 function resolveLocation() {
   return {
@@ -146,10 +144,10 @@ function getCanvasAspect() {
   return 16 / 9;
 }
 
-function resolveSunnyActive(intensity) {
+function resolveSunVisibility(intensity) {
   const t = (clamp(intensity, INTENSITY_MIN, INTENSITY_MAX) - INTENSITY_MIN) / (INTENSITY_MAX - INTENSITY_MIN);
-  const count = Math.round(SUNNY_COUNT_MIN + (SUNNY_COUNT_MAX - SUNNY_COUNT_MIN) * t);
-  return count / SUNNY_COUNT_MAX;
+  const step = Math.round(SUN_VIS_MIN_STEP + (SUN_VIS_MAX_STEP - SUN_VIS_MIN_STEP) * t);
+  return step / SUN_VIS_MAX_STEP;
 }
 
 // 把当前天空状态与设置同步到渲染器
@@ -163,23 +161,21 @@ function applyRendererState() {
   // 与主项目一致：面板亮度按场景日光系数衰减（夜间为 0，由月亮星空接管）
   const appliedBrightness = state.enabled ? state.brightness * s.daylight.factor : 0;
   renderer.setBrightness(appliedBrightness);
-  renderer.setSunAnchor(s.sun.x, s.sun.y, s.sun.apparentAlt);
-  renderer.setSunTint(s.daylight.tint);
 
-  const skyActive = isSkyBackdropActive();
-  if (skyActive) {
-    renderer.setSkyBackdrop({
-      enabled: true,
-      sunAlt: s.sun.apparentAlt,
-      sunAzOff: s.sun.azOffset,
-    });
-  } else {
-    renderer.setSkyBackdrop({ enabled: false });
-  }
+  // 实时物理天空始终铺在画布底层；关闭「开启晴天效果」时停用，露出静态底图
+  renderer.setSky(
+    state.enabled ? { enabled: true, sunAlt: s.sun.apparentAlt, sunAzOff: s.sun.azOffset } : { enabled: false }
+  );
 
-  // 夜间晴天停掉太阳光效但保留月亮星空；天空背景开启时仍由物理天空绘制夜色
-  const sunnyActive = state.enabled && appliedBrightness > 0.001 ? resolveSunnyActive(state.intensity) : 0;
-  renderer.setSunnyActive(sunnyActive);
+  // 天体投影地平线对齐前景剪影最高山脊，画布上方的 #foreground 剪影层遮挡落到山体 / 湖面后的天体；
+  // 前景亮度随日光系数平滑变化（夜间自动压暗，与实时夜空协调）
+  renderer.setHorizonRemap(FOREGROUND_HORIZON_Y, 1 - FOREGROUND_HORIZON_Y);
+  document.body.classList.toggle('sky-live', state.enabled);
+  document.documentElement.style.setProperty('--sky-daylight', s.daylight.factor.toFixed(3));
+
+  // 太阳圆盘 / 眩光可见度：夜间随日光系数衰减为 0，由月亮星空接管；日夜切换做 800ms 平滑淡入淡出
+  const sunVisibility = state.enabled && appliedBrightness > 0.001 ? resolveSunVisibility(state.intensity) : 0;
+  renderer.setSunVisibility(sunVisibility);
 }
 
 function refreshSkyState() {
@@ -193,7 +189,6 @@ function refreshSkyState() {
 function getNightParams() {
   if (!state.enabled || !skyState) return null;
   const s = skyState;
-  const skyActive = isSkyBackdropActive();
   const horizonFade = clamp((s.moon.apparentAlt + 1.5) / 3.5, 0, 1);
   const moonLight = s.moon.aboveHorizon ? s.moon.visibility * horizonFade : 0;
   return {
@@ -201,7 +196,7 @@ function getNightParams() {
     moonX: s.moon.x,
     moonY: s.moon.y,
     night: s.night.factor,
-    stars: skyActive ? s.night.skyStars : s.night.stars,
+    stars: s.night.skyStars,
     moonLight,
     spin: s.moon.libration,
     sky: (s.celestial.lst * Math.PI) / 180,
@@ -260,8 +255,16 @@ function init() {
 }
 
 // Wallpaper Engine 属性面板回调
+// WE 启动后会很快回调 applyUserProperties，以此识别当前处于 WE 环境；
+// 若一段时间内从未收到回调，则视为非 WE 环境（普通浏览器预览），默认显示调试悬浮窗。
+let weDetected = false;
+const WE_DETECT_TIMEOUT_MS = 800;
 window.wallpaperPropertyListener = {
+  applyGeneralProperties() {
+    weDetected = true;
+  },
   applyUserProperties(properties) {
+    weDetected = true;
     if (!properties) {
       return;
     }
@@ -276,6 +279,8 @@ window.wallpaperPropertyListener = {
       }
     }
     if (changed) {
+      syncDebugUI();
+      if (debugPanel) debugPanel.sync();
       refreshSkyState();
     }
   },
@@ -308,3 +313,94 @@ window.addEventListener('beforeunload', () => {
 });
 
 init();
+
+// ---------------------------------------------------------------------------
+// 调试面板：由 WE 面板「显示调试」设置项（state.debug）控制；
+// 开启后在页面右下角添加设置按钮，点击弹出 / 收起调试面板悬浮窗。
+// 本地开发默认开启并展开（?debug=0 隐藏，?debug=1 开启），方便直接调参。
+// 控件直接修改 state 并重算天空，等价于在 WE 面板里拖动设置。
+// ---------------------------------------------------------------------------
+function formatDateOnly(date) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function getDebugReadout() {
+  if (!skyState) return null;
+  const s = skyState;
+  const date = getSceneDate();
+  const pad = (n) => String(n).padStart(2, '0');
+  return {
+    clock: `${pad(date.getHours())}:${pad(date.getMinutes())}`,
+    dateText: formatDateOnly(date),
+    seasonKey: state.season === 'auto' ? resolveAutoSeason(date) : state.season,
+    sunAlt: s.sun.apparentAlt,
+    sunAz: s.sun.az,
+    moonAlt: s.moon.apparentAlt,
+    moonIllum: s.moon.illumination,
+    dayFactor: s.daylight.factor,
+    stars: s.night.skyStars,
+  };
+}
+
+let debugPanel = null;
+let debugButton = null;
+
+function destroyDebugUI() {
+  if (debugPanel) {
+    debugPanel.destroy();
+    debugPanel = null;
+  }
+  if (debugButton) {
+    debugButton.remove();
+    debugButton = null;
+  }
+}
+
+// 按 state.debug 增删右下角设置按钮与调试面板；autoOpen 仅在初始加载时使用
+function syncDebugUI({ autoOpen = false } = {}) {
+  if (!state.debug) {
+    destroyDebugUI();
+    return;
+  }
+  if (!debugButton) {
+    debugButton = createDebugButton({
+      onClick() {
+        if (debugPanel) debugPanel.toggle();
+      },
+    });
+    document.body.appendChild(debugButton);
+  }
+  if (!debugPanel) {
+    debugPanel = createDebugPanel({
+      state,
+      defaults: DEFAULTS,
+      normalize,
+      onChange: refreshSkyState,
+      onDateChange(text) {
+        forcedDate = parseDateOnly(text);
+        refreshSkyState();
+      },
+      initialDate: forcedDate ? formatDateOnly(forcedDate) : '',
+      getReadout: getDebugReadout,
+    });
+    if (autoOpen) debugPanel.open();
+  }
+}
+
+// 本地开发默认开启调试并展开；WE 面板打开「显示调试」时只添加按钮，由用户点击弹出面板
+const devDebugDefault = isDevDebugDefault(query);
+if (devDebugDefault) {
+  state.debug = true;
+}
+syncDebugUI({ autoOpen: state.debug && (devDebugDefault || query.get('debug') === '1') });
+
+// 非 WE 环境（普通浏览器打开构建产物 / 预览页）默认显示调试悬浮窗：
+// 等待一小段时间确认没有 WE 的 applyUserProperties 回调后开启并展开；?debug=0 可显式关闭
+if (!state.debug && !query.has('debug')) {
+  window.setTimeout(() => {
+    if (destroyed || weDetected) return;
+    state.debug = true;
+    syncDebugUI({ autoOpen: true });
+  }, WE_DETECT_TIMEOUT_MS);
+}

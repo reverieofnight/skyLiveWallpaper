@@ -1,60 +1,9 @@
-// 独立晴天效果 WebGL 渲染器：
-// 复用主项目复杂晴天特效的最终着色器与图层：
-//   · skyBackdrop.js：Preetham 物理天空 + 烘焙噪声云层 + HDR 太阳圆盘 + ACES 曝光（天空背景开启时使用）
-//   · sunny.js：关闭天空背景 / 壁纸叠加模式下的独立太阳本体与 PSF 光晕
-//   · night.js：真实月相月亮与 519 颗真实亮星（可与白天太阳同帧叠加，日月同天）
-import { SUNNY_GLOW_FRAG_SRC } from './weather/sunny.js';
+// 实时天空 WebGL 渲染器：
+//   · skyBackdrop.js：Preetham 物理天空 + 烘焙噪声云层 + HDR 太阳圆盘 + ACES 曝光（画布底层，不透明铺满）
+//   · night.js：真实月相月亮与 519 颗真实亮星（叠加在天空之上，可与白天太阳同帧出现，日月同天）
+// 画布上方的 #foreground 前景剪影层（bg-hills-fore.svg）负责遮挡落到山体 / 湖面后的太阳、月亮与星点。
 import { createSkyBackdropLayer } from './weather/skyBackdrop.js';
 import { createNightLayer } from './weather/night.js';
-
-const FULLSCREEN_VERT_SRC = `
-attribute vec2 a_pos;
-varying vec2 v_uv;
-void main() {
-  v_uv = a_pos * 0.5 + 0.5;
-  gl_Position = vec4(a_pos, 0.0, 1.0);
-}
-`;
-
-function compileShader(gl, type, src) {
-  const shader = gl.createShader(type);
-  gl.shaderSource(shader, src);
-  gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    const log = gl.getShaderInfoLog(shader);
-    gl.deleteShader(shader);
-    console.error('着色器编译失败：' + log);
-    return null;
-  }
-  return shader;
-}
-
-function createProgram(gl, vsSrc, fsSrc) {
-  const vs = compileShader(gl, gl.VERTEX_SHADER, vsSrc);
-  if (!vs) return null;
-  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSrc);
-  if (!fs) {
-    gl.deleteShader(vs);
-    return null;
-  }
-  const program = gl.createProgram();
-  gl.attachShader(program, vs);
-  gl.attachShader(program, fs);
-  gl.linkProgram(program);
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    console.error('着色器链接失败：' + gl.getProgramInfoLog(program));
-    gl.deleteProgram(program);
-    return null;
-  }
-  return {
-    program,
-    loc(name) {
-      return gl.getUniformLocation(program, name);
-    },
-  };
-}
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
@@ -72,26 +21,6 @@ export function createWeatherRenderer({ canvas, onContextRestored }) {
   };
   const gl = canvas.getContext('webgl', contextAttrs) || canvas.getContext('experimental-webgl', contextAttrs);
   if (!gl) return null;
-
-  const sunnyGlowProgram = createProgram(gl, FULLSCREEN_VERT_SRC, SUNNY_GLOW_FRAG_SRC);
-  if (!sunnyGlowProgram) return null;
-  const sunnyGlowCorner = gl.getAttribLocation(sunnyGlowProgram.program, 'a_pos');
-  if (sunnyGlowCorner < 0) {
-    gl.deleteProgram(sunnyGlowProgram.program);
-    return null;
-  }
-  const sunnyUniforms = {};
-  ['u_res', 'u_time', 'u_active', 'u_brightness', 'u_sun', 'u_sunAlt', 'u_tint', 'u_season'].forEach((name) => {
-    sunnyUniforms[name] = sunnyGlowProgram.loc(name);
-  });
-
-  const quadBuffer = gl.createBuffer();
-  if (!quadBuffer) {
-    gl.deleteProgram(sunnyGlowProgram.program);
-    return null;
-  }
-  gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
 
   gl.disable(gl.DEPTH_TEST);
   gl.disable(gl.CULL_FACE);
@@ -128,10 +57,6 @@ export function createWeatherRenderer({ canvas, onContextRestored }) {
     }
   }
 
-  function bindFullscreen() {
-    bindAttribs([{ location: sunnyGlowCorner, buffer: quadBuffer, size: 2 }]);
-  }
-
   let nightLayer = null;
   try {
     nightLayer = createNightLayer(gl, bindAttribs);
@@ -148,47 +73,44 @@ export function createWeatherRenderer({ canvas, onContextRestored }) {
   let season = 0; // 0 春，1 夏，2 秋，3 冬
   let brightness = 1; // 已包含场景日光系数（夜间为 0）
   let ambientTime = 0; // 与主项目一致，每 3600 秒回绕
-  let sunU = 0.5;
-  let sunV = 0.8;
-  let sunAltDeg = 45;
-  let sunTintR = 1;
-  let sunTintG = 1;
-  let sunTintB = 1;
+  // 屏幕 y 重映射：screenY = yBase + yScale * canonicalY，把天体地平线对齐前景剪影最高山脊
+  let yBase = 0;
+  let yScale = 1;
 
-  let skyBackdropEnabled = false;
-  let skyBackdropSunAlt = -90;
-  let skyBackdropSunAzOff = 0;
+  let skyEnabled = false;
+  let skySunAlt = -90;
+  let skySunAzOff = 0;
 
-  // 晴天光效淡入淡出（与主项目相同的 800ms 平滑过渡）
-  const SUNNY_BLEND_MS = 800;
-  let sunnyFrom = 0;
-  let sunnyTo = 0;
-  let sunnyProgress = 1;
-  let sunnyValue = 0;
+  // 太阳在画面中的显隐（日出淡入 / 夜间淡出，与主项目相同的 800ms 平滑过渡），同时作为天空着色器的 u_sunVis
+  const SUN_BLEND_MS = 800;
+  let sunFrom = 0;
+  let sunTo = 0;
+  let sunProgress = 1;
+  let sunVisible = 0;
 
-  function setSunnyActive(target, immediate = false) {
+  function setSunVisibility(target, immediate = false) {
     const next = clamp(Number(target) || 0, 0, 1);
     if (immediate) {
-      sunnyFrom = next;
-      sunnyTo = next;
-      sunnyProgress = 1;
-      sunnyValue = next;
+      sunFrom = next;
+      sunTo = next;
+      sunProgress = 1;
+      sunVisible = next;
       return;
     }
-    if (next === sunnyTo) return;
-    sunnyFrom = sunnyValue;
-    sunnyTo = next;
-    sunnyProgress = sunnyFrom === next ? 1 : 0;
+    if (next === sunTo) return;
+    sunFrom = sunVisible;
+    sunTo = next;
+    sunProgress = sunFrom === next ? 1 : 0;
   }
 
-  function advanceSunny(dt) {
-    if (sunnyProgress >= 1) {
-      sunnyValue = sunnyTo;
+  function advanceSunVisibility(dt) {
+    if (sunProgress >= 1) {
+      sunVisible = sunTo;
       return;
     }
-    sunnyProgress = Math.min(1, sunnyProgress + (dt * 1000) / SUNNY_BLEND_MS);
-    const p = sunnyProgress * sunnyProgress * (3 - 2 * sunnyProgress);
-    sunnyValue = sunnyFrom + (sunnyTo - sunnyFrom) * p;
+    sunProgress = Math.min(1, sunProgress + (dt * 1000) / SUN_BLEND_MS);
+    const p = sunProgress * sunProgress * (3 - 2 * sunProgress);
+    sunVisible = sunFrom + (sunTo - sunFrom) * p;
   }
 
   function setSeason(value) {
@@ -206,75 +128,39 @@ export function createWeatherRenderer({ canvas, onContextRestored }) {
     }
   }
 
-  function setSunAnchor(x, y, altDeg) {
-    const nx = Number(x);
-    const ny = Number(y);
-    if (Number.isFinite(nx) && Number.isFinite(ny)) {
-      sunU = nx;
-      sunV = ny;
-    }
-    const na = Number(altDeg);
-    if (altDeg !== undefined && altDeg !== null && Number.isFinite(na)) {
-      sunAltDeg = clamp(na, -90, 90);
-    }
+  function setHorizonRemap(base, scale) {
+    const nb = Number(base);
+    const ns = Number(scale);
+    if (!Number.isFinite(nb) || !Number.isFinite(ns)) return;
+    yBase = clamp(nb, 0, 1);
+    yScale = clamp(ns, 0, 1);
   }
 
-  function setSunTint(tint) {
-    let r = 1;
-    let g = 1;
-    let b = 1;
-    if (tint && typeof tint.length === 'number' && tint.length >= 3) {
-      const nr = Number(tint[0]);
-      const ng = Number(tint[1]);
-      const nb = Number(tint[2]);
-      if (Number.isFinite(nr) && Number.isFinite(ng) && Number.isFinite(nb)) {
-        r = clamp(nr, 0, 2);
-        g = clamp(ng, 0, 2);
-        b = clamp(nb, 0, 2);
-      }
-    }
-    sunTintR = r;
-    sunTintG = g;
-    sunTintB = b;
-  }
-
-  function setSkyBackdrop(params) {
+  function setSky(params) {
     if (!params || typeof params !== 'object' || params.enabled !== true) {
-      skyBackdropEnabled = false;
+      skyEnabled = false;
       return;
     }
-    skyBackdropEnabled = true;
+    skyEnabled = true;
     const alt = Number(params.sunAlt);
     const azOff = Number(params.sunAzOff);
-    if (Number.isFinite(alt)) skyBackdropSunAlt = alt;
-    if (Number.isFinite(azOff)) skyBackdropSunAzOff = azOff;
+    if (Number.isFinite(alt)) skySunAlt = alt;
+    if (Number.isFinite(azOff)) skySunAzOff = azOff;
   }
 
-  function drawSkyBackdrop(width, height) {
-    if (!skyBackdropEnabled || !skyLayer) return;
+  function drawSky(width, height) {
+    if (!skyEnabled || !skyLayer) return;
     skyLayer.setSize(width, height);
     skyLayer.render({
-      sunAlt: skyBackdropSunAlt,
-      sunAzOff: skyBackdropSunAzOff,
+      sunAlt: skySunAlt,
+      sunAzOff: skySunAzOff,
       season,
       time: ambientTime,
-      sunVis: sunnyValue,
+      sunVis: sunVisible,
       bright: brightness,
+      yBase,
+      yScale,
     });
-  }
-
-  function drawSunnyGlow(width, height) {
-    gl.useProgram(sunnyGlowProgram.program);
-    if (sunnyUniforms.u_res) gl.uniform2f(sunnyUniforms.u_res, width, height);
-    if (sunnyUniforms.u_active) gl.uniform1f(sunnyUniforms.u_active, sunnyValue);
-    if (sunnyUniforms.u_brightness) gl.uniform1f(sunnyUniforms.u_brightness, brightness);
-    if (sunnyUniforms.u_time) gl.uniform1f(sunnyUniforms.u_time, ambientTime);
-    if (sunnyUniforms.u_sun) gl.uniform2f(sunnyUniforms.u_sun, sunU, sunV);
-    if (sunnyUniforms.u_sunAlt) gl.uniform1f(sunnyUniforms.u_sunAlt, sunAltDeg);
-    if (sunnyUniforms.u_tint) gl.uniform3f(sunnyUniforms.u_tint, sunTintR, sunTintG, sunTintB);
-    if (sunnyUniforms.u_season) gl.uniform1f(sunnyUniforms.u_season, season);
-    bindFullscreen();
-    gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
 
   function resize(width, height) {
@@ -288,11 +174,11 @@ export function createWeatherRenderer({ canvas, onContextRestored }) {
     if (skyLayer) skyLayer.setSize(w, h);
   }
 
-  // 每帧绘制：天空背景（开启时）→ 独立太阳光晕（关闭天空背景时）→ 月亮与真实星空叠加层
+  // 每帧绘制：物理天空（不透明铺满）+ 月亮与真实星空；前景剪影由页面上的 #foreground 层覆盖在画布之上
   function render(dt = 0, nightParams = null) {
     if (contextLost) return;
     const step = Math.max(0, Number(dt) || 0);
-    advanceSunny(step);
+    advanceSunVisibility(step);
     ambientTime += step;
     if (ambientTime > 3600) {
       ambientTime -= 3600;
@@ -301,15 +187,12 @@ export function createWeatherRenderer({ canvas, onContextRestored }) {
     const height = canvas.height;
     gl.viewport(0, 0, width, height);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    // 天空背景开启时由物理天空统一绘制太阳与云层，跳过独立太阳光效，避免出现两个太阳
-    if (skyBackdropEnabled) {
-      drawSkyBackdrop(width, height);
-    } else if (sunnyValue > 0.001) {
-      drawSunnyGlow(width, height);
+    if (skyEnabled) {
+      drawSky(width, height);
     }
     if (nightParams && nightLayer) {
       nightLayer.setSize(width, height, 1);
-      nightLayer.render(nightParams);
+      nightLayer.render({ ...nightParams, yBase, yScale });
     }
   }
 
@@ -334,8 +217,6 @@ export function createWeatherRenderer({ canvas, onContextRestored }) {
     canvas.removeEventListener('webglcontextrestored', handleContextRestored, false);
     if (!skipGlCleanup && !gl.isContextLost()) {
       enabledAttribs.forEach((loc) => gl.disableVertexAttribArray(loc));
-      gl.deleteBuffer(quadBuffer);
-      if (sunnyGlowProgram && sunnyGlowProgram.program) gl.deleteProgram(sunnyGlowProgram.program);
     }
     enabledAttribs = [];
   }
@@ -344,10 +225,9 @@ export function createWeatherRenderer({ canvas, onContextRestored }) {
     resize,
     setSeason,
     setBrightness,
-    setSunnyActive,
-    setSunAnchor,
-    setSunTint,
-    setSkyBackdrop,
+    setSunVisibility,
+    setHorizonRemap,
+    setSky,
     render,
     clear,
     destroy,

@@ -21,6 +21,11 @@ export const SKY_VIEW_ASPECT = 16 / 9; // 未提供画布宽高比时的默认�
 // 同时 16:9 下沿地平线可看到前方约 ±96°，二分 / 冬至的日出日落都完整落在画面内）
 export const SKY_VIEW_SCALE = 0.8;
 
+// 前景剪影层 bg-hills-fore.svg（远山 / 湖面 / 松林）的最高山脊约在自画布底部 40.5% 高度处。
+// 天体投影的地平线（alt = 0°）对齐到这一高度：屏幕 y' = FOREGROUND_HORIZON_Y + (1 - FOREGROUND_HORIZON_Y) * y，
+// 让整个 0°~90° 天穹落在前景剪影上方；落到山体 / 湖面后的太阳、月亮与星点由画布上方的 #foreground 层真实遮挡。
+export const FOREGROUND_HORIZON_Y = 0.405;
+
 // 默认相机朝向：北半球面朝正南（180°，太阳中天在正前方），南半球面朝正北（0°）
 export function getDefaultSkyYaw(latitude) {
   return normalizeLatitude(latitude) >= 0 ? 180 : 0;

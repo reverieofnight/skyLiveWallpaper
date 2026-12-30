@@ -1,5 +1,5 @@
-// 晴天天空背景（可选「天空背景（遮盖壁纸）」）：在天气画布最底层绘制一层不透明天空，
-// 遮盖背景壁纸，让太阳、月亮与真实亮星处于一个物理可信的天空环境中。
+// 晴天天空背景：在天气画布最底层绘制一层不透明实时天空，作为壁纸的底层背景，
+// 让太阳、月亮与真实亮星处于一个物理可信的天空环境中；远山湖景前景剪影层覆盖在画布之上。
 //
 // 渲染思路参考天文模拟 / 物理天空的通行做法：
 //   · 大气散射采用 Preetham 解析天空模型（Rayleigh + Mie 散射 + 臭氧吸收 + 空气透视），
@@ -11,7 +11,7 @@
 //     朝太阳方向自阴影 + 双叶 Henyey-Greenstein 前向散射 + Beer-Powder；
 //   · 云噪声使用启动时烘焙的 256×256 可平铺梯度噪声纹理（带 mipmap），避免逐像素程序噪声开销。
 //   · 深夜 / 晨昏前段仍沿用原有深蓝天顶、暖橙暮光与维纳斯带渐变，与物理天空平滑衔接。
-// 只在晴天特效启用或仅有天空背景时由调用方开启；非晴天天气仍保持透明叠加、露出壁纸。
+// 只在晴天特效启用时由调用方开启；关闭晴天效果时清为透明，露出静态底图。
 
 const SKY_VERT_SRC = `
 attribute vec2 a_pos;
@@ -100,6 +100,8 @@ uniform float u_season;    // 0 春，1 夏，2 秋，3 冬
 uniform float u_time;      // 云层漂移时间（秒）
 uniform float u_sunVis;    // 太阳光效淡入淡出（0~1，太阳是否作为光源出现在画面中）
 uniform float u_bright;    // 太阳亮度倍率（面板亮度滑块）
+uniform float u_yBase;     // 屏幕 y 重映射：screenY = u_yBase + u_yScale * canonicalY（地平线对齐前景剪影最高山脊）
+uniform float u_yScale;
 uniform sampler2D u_noise; // 可平铺梯度噪声（32×32 格）
 
 const float VIEW_SCALE = 0.8;
@@ -178,8 +180,9 @@ float vnoise( vec2 p ) {
 void main() {
   float aspect = u_res.x / max( u_res.y, 1.0 );
   // 反算当前像素对应的天穹方向（与 skyView.js 的球极投影互为逆变换）
+  // 先按 u_yBase / u_yScale 还原到 canonical 画布坐标，使地平线（v=0）落在前景剪影最高山脊处
   float u = ( ( v_uv.x - 0.5 ) * aspect ) / VIEW_SCALE;
-  float v = v_uv.y / VIEW_SCALE;
+  float v = ( ( v_uv.y - u_yBase ) / u_yScale ) / VIEW_SCALE;
   float r2 = u * u + v * v;
   float inv = 1.0 / ( 1.0 + r2 );
   float along = ( 1.0 - r2 ) * inv;
@@ -253,7 +256,7 @@ void main() {
   Lin *= mix( vec3( 1.0 ), sqrt( max( vec3( 0.0 ), vSunE * betaScatOverExt * Fex ) ), sunHorizon2 * sunHorizon2 * sunHorizon );
   vec3 L0 = vec3( 0.1 ) * Fex;
 
-  // 太阳圆盘：在太阳局部切平面上计算角偏移，低空按大气折射压扁（纵向约 0.84 倍），与无天空背景的独立太阳保持同一视觉尺寸；
+  // 太阳圆盘：在太阳局部切平面上计算角偏移，低空按大气折射压扁（纵向约 0.84 倍）；
   // 光球临边昏暗（线性律，逐通道），过曝后经 ACES 自然成为白热核心
   float sunRadius = sunAngularRadius * sunSize;
   vec3 sunRight = normalize( cross( vec3( 0.0, 1.0, 0.0 ), sunDir ) + vec3( 1e-4, 0.0, 0.0 ) );
@@ -420,7 +423,7 @@ void main() {
   float altDeg = u_sunAlt;
   float nightW = 1.0 - smoothstep( -15.0, -7.0, altDeg );
   float twiT = smoothstep( -11.0, 0.0, altDeg );
-  float grad = smoothstep( 0.0, 0.90, pow( up, 0.62 ) );
+  float grad = smoothstep( 0.0, 0.90, pow( max( up, 0.0 ), 0.62 ) );
   vec3 nightSky = mix( vec3( 0.020, 0.030, 0.060 ), vec3( 0.003, 0.006, 0.016 ), grad );
   vec3 twiHorizon = mix( vec3( 0.075, 0.105, 0.225 ), vec3( 0.440, 0.540, 0.740 ), twiT );
   vec3 twiZenith = mix( vec3( 0.012, 0.028, 0.085 ), vec3( 0.120, 0.220, 0.470 ), twiT );
@@ -514,6 +517,8 @@ export function createSkyBackdropLayer(gl, bindAttribs) {
   const uTime = gl.getUniformLocation(program, 'u_time');
   const uSunVis = gl.getUniformLocation(program, 'u_sunVis');
   const uBright = gl.getUniformLocation(program, 'u_bright');
+  const uYBase = gl.getUniformLocation(program, 'u_yBase');
+  const uYScale = gl.getUniformLocation(program, 'u_yScale');
   const uNoise = gl.getUniformLocation(program, 'u_noise');
 
   let pxWidth = 1;
@@ -524,7 +529,7 @@ export function createSkyBackdropLayer(gl, bindAttribs) {
     pxHeight = Math.max(1, height);
   }
 
-  function render({ sunAlt = -90, sunAzOff = 0, season = 0, time = 0, sunVis = 1, bright = 1 } = {}) {
+  function render({ sunAlt = -90, sunAzOff = 0, season = 0, time = 0, sunVis = 1, bright = 1, yBase = 0, yScale = 1 } = {}) {
     gl.useProgram(program);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, noiseTex);
@@ -537,6 +542,8 @@ export function createSkyBackdropLayer(gl, bindAttribs) {
     gl.uniform1f(uTime, time);
     gl.uniform1f(uSunVis, sunVis);
     gl.uniform1f(uBright, bright);
+    gl.uniform1f(uYBase, yBase);
+    gl.uniform1f(uYScale, yScale);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 

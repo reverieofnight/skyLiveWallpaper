@@ -1,12 +1,11 @@
 {
   "contentrating": "Everyone",
-  "description": "真实天文驱动的晴天天空动态壁纸：Preetham 物理大气天空、体积薄云、HDR 太阳、真实月相与 519 颗真实亮星，按观测经纬度与真实日月星历呈现昼夜与四季变化。",
+  "description": "实时天文驱动的晴天天空动态壁纸：Preetham 物理大气天空、体积薄云、HDR 太阳、真实月相与 519 颗真实亮星在简约远山湖景剪影之后实时变化，按观测经纬度与真实日月星历呈现昼夜与四季。",
   "file": "index.html",
   "general": {
     "localization": {
       "en-us": {
         "ui_enabled": "Enable Sunny Sky",
-        "ui_skyBackdrop": "Sky Backdrop (Cover Wallpaper)",
         "ui_brightness": "Sun Brightness (%)",
         "ui_intensity": "Effect Intensity (%)",
         "ui_season": "Season",
@@ -18,11 +17,11 @@
         "ui_daylight": "Varies with Time",
         "ui_effectTime": "Effect Time (HH:MM)",
         "ui_latitude": "Observer Latitude (-90~90)",
-        "ui_longitude": "Observer Longitude (-180~180)"
+        "ui_longitude": "Observer Longitude (-180~180)",
+        "ui_debug": "Show Debug (Settings Button)"
       },
       "zh-chs": {
         "ui_enabled": "开启晴天效果",
-        "ui_skyBackdrop": "天空背景（遮盖壁纸）",
         "ui_brightness": "光效亮度（%）",
         "ui_intensity": "特效强度（%）",
         "ui_season": "季节",
@@ -34,7 +33,8 @@
         "ui_daylight": "随时间变化",
         "ui_effectTime": "特效时间（HH:MM）",
         "ui_latitude": "观测纬度（-90~90）",
-        "ui_longitude": "观测经度（-180~180）"
+        "ui_longitude": "观测经度（-180~180）",
+        "ui_debug": "显示调试"
       }
     },
     "properties": {
@@ -45,20 +45,12 @@
         "type": "bool",
         "value": true
       },
-      "skyBackdrop": {
-        "condition": "enabled.value == true",
-        "index": 1,
-        "order": 101,
-        "text": "ui_skyBackdrop",
-        "type": "bool",
-        "value": true
-      },
       "brightness": {
         "condition": "enabled.value == true",
-        "index": 2,
+        "index": 1,
         "max": 200,
         "min": 20,
-        "order": 102,
+        "order": 101,
         "step": 5,
         "text": "ui_brightness",
         "type": "slider",
@@ -66,10 +58,10 @@
       },
       "intensity": {
         "condition": "enabled.value == true",
-        "index": 3,
+        "index": 2,
         "max": 300,
         "min": 10,
-        "order": 103,
+        "order": 102,
         "step": 5,
         "text": "ui_intensity",
         "type": "slider",
@@ -77,7 +69,7 @@
       },
       "season": {
         "condition": "enabled.value == true",
-        "index": 4,
+        "index": 3,
         "options": [
           { "label": "ui_season_auto", "value": "auto" },
           { "label": "ui_season_spring", "value": "spring" },
@@ -85,42 +77,49 @@
           { "label": "ui_season_autumn", "value": "autumn" },
           { "label": "ui_season_winter", "value": "winter" }
         ],
-        "order": 104,
+        "order": 103,
         "text": "ui_season",
         "type": "combo",
         "value": "auto"
       },
       "daylight": {
         "condition": "enabled.value == true",
-        "index": 5,
-        "order": 105,
+        "index": 4,
+        "order": 104,
         "text": "ui_daylight",
         "type": "bool",
         "value": true
       },
       "effectTime": {
         "condition": "enabled.value == true && daylight.value == false",
-        "index": 6,
-        "order": 106,
+        "index": 5,
+        "order": 105,
         "text": "ui_effectTime",
         "type": "textinput",
         "value": "13:30"
       },
       "latitude": {
         "condition": "enabled.value == true",
-        "index": 7,
-        "order": 107,
+        "index": 6,
+        "order": 106,
         "text": "ui_latitude",
         "type": "textinput",
         "value": "35"
       },
       "longitude": {
         "condition": "enabled.value == true",
-        "index": 8,
-        "order": 108,
+        "index": 7,
+        "order": 107,
         "text": "ui_longitude",
         "type": "textinput",
         "value": "120"
+      },
+      "debug": {
+        "index": 8,
+        "order": 108,
+        "text": "ui_debug",
+        "type": "bool",
+        "value": false
       }
     }
   },

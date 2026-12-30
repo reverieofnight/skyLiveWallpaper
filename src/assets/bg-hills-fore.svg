@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="farRidge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8ba6c2"/>
+      <stop offset="1" stop-color="#6c88a8"/>
+    </linearGradient>
+    <linearGradient id="midRidge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4d6b8c"/>
+      <stop offset="1" stop-color="#37536f"/>
+    </linearGradient>
+    <linearGradient id="nearRidge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#263c56"/>
+      <stop offset="1" stop-color="#14263a"/>
+    </linearGradient>
+    <linearGradient id="lake" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d9b58f"/>
+      <stop offset="0.18" stop-color="#94a9c0"/>
+      <stop offset="0.48" stop-color="#486586"/>
+      <stop offset="0.78" stop-color="#233d5c"/>
+      <stop offset="1" stop-color="#12233a"/>
+    </linearGradient>
+    <linearGradient id="mist" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe6c4" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#ffe0bd" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#d7c8b6" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="vignette" cx="0.5" cy="0.48" r="0.75">
+      <stop offset="0.55" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#050d1a" stop-opacity="0.42"/>
+    </radialGradient>
+    <filter id="blurCloud" x="-15%" y="-120%" width="130%" height="340%">
+      <feGaussianBlur stdDeviation="12"/>
+    </filter>
+    <filter id="blurMist" x="-10%" y="-120%" width="120%" height="340%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+  </defs>
+
+  <!-- 实时天空壁纸的前景剪影层：位于天空画布之上，包含原 bg-hills.svg 中飞鸟之后的全部内容
+       （远山、山间薄雾、中景山、近景山、湖面、水面反光、水岸与松林剪影、暗角），
+       几何与颜色与底图逐元素一致；实时物理天空与日月星点绘制在画布上、本层之下，
+       落到山体 / 湖面后的太阳、月亮与星点会被本层真实遮挡。 -->
+
+  <!-- 远山 -->
+  <path d="M0 706 C150 672 280 622 430 652 C565 679 660 712 780 701 C930 688 1030 638 1180 668 C1320 696 1450 738 1600 724 C1725 712 1830 690 1920 706 L1920 900 L0 900 Z" fill="url(#farRidge)"/>
+  <!-- 右侧受光山脊的一点暖色轮廓光 -->
+  <path d="M1180 668 C1320 696 1450 738 1600 724 C1725 712 1830 690 1920 706" fill="none" stroke="#ffe3bf" stroke-width="2.5" opacity="0.22"/>
+  <path d="M1420 748 C1600 755 1760 796 1920 774" fill="none" stroke="#ffdcb2" stroke-width="2" opacity="0.16"/>
+
+  <!-- 山间薄雾 -->
+  <g filter="url(#blurMist)">
+    <path d="M0 730 C320 692 640 740 960 722 C1300 702 1600 746 1920 716 L1920 800 L0 800 Z" fill="url(#mist)"/>
+  </g>
+
+  <!-- 中景山 -->
+  <path d="M0 792 C170 766 310 714 470 742 C630 770 760 822 940 806 C1120 790 1250 742 1420 748 C1600 755 1760 796 1920 774 L1920 920 L0 920 Z" fill="url(#midRidge)"/>
+
+  <!-- 近景山 -->
+  <path d="M0 862 C190 822 340 790 520 826 C710 864 880 878 1080 852 C1300 822 1520 804 1730 838 C1810 851 1870 862 1920 866 L1920 940 L0 940 Z" fill="url(#nearRidge)"/>
+
+  <!-- 湖面 -->
+  <rect x="0" y="896" width="1920" height="184" fill="url(#lake)"/>
+  <rect x="0" y="894" width="1920" height="5" fill="#f8d6aa" opacity="0.35"/>
+
+  <!-- 水面反光 -->
+  <g filter="url(#blurCloud)">
+    <ellipse cx="1459" cy="922" rx="150" ry="10" fill="#ffe3bb" opacity="0.42"/>
+    <ellipse cx="1459" cy="954" rx="112" ry="8" fill="#ffd9ac" opacity="0.30"/>
+    <ellipse cx="1459" cy="990" rx="86" ry="7" fill="#ffd3a2" opacity="0.22"/>
+    <ellipse cx="1459" cy="1030" rx="60" ry="6" fill="#ffcf9a" opacity="0.16"/>
+    <ellipse cx="900" cy="930" rx="220" ry="5" fill="#e6d6c4" opacity="0.10"/>
+    <ellipse cx="420" cy="965" rx="180" ry="5" fill="#c6d2e0" opacity="0.10"/>
+  </g>
+  <g fill="none" stroke="#0d1e33" stroke-width="2" opacity="0.26">
+    <path d="M180 946 q180 -6 360 0"/>
+    <path d="M720 986 q220 -7 440 0"/>
+    <path d="M1240 1022 q170 -6 340 0"/>
+    <path d="M300 1036 q160 -5 320 0"/>
+  </g>
+
+  <!-- 左下前景水岸与松林剪影 -->
+  <path d="M0 1080 L0 948 C70 938 130 920 210 930 C290 940 350 962 420 976 C490 990 550 1004 600 1024 C640 1040 664 1058 680 1080 Z" fill="#0b1928"/>
+  <g fill="#091624">
+    <path d="M128 742 L96 820 L112 818 L84 872 L104 870 L74 936 L182 936 L152 870 L172 872 L144 818 L160 820 Z"/>
+    <path d="M232 790 L206 852 L220 850 L198 902 L214 900 L190 954 L274 954 L250 900 L266 902 L244 850 L258 852 Z"/>
+    <path d="M318 828 L296 878 L308 876 L288 920 L302 918 L282 972 L354 972 L334 918 L348 920 L328 876 L340 878 Z"/>
+    <path d="M68 812 L48 860 L60 858 L42 900 L54 898 L36 946 L100 946 L82 898 L94 900 L76 858 L88 860 Z"/>
+    <path d="M398 886 L380 930 L392 928 L374 968 L386 966 L370 1006 L426 1006 L410 966 L422 968 L404 928 L416 930 Z"/>
+  </g>
+  <!-- 松林在水面的暗色倒影 -->
+  <path d="M0 1006 C90 994 170 1008 260 1024 C320 1036 360 1052 400 1080 L0 1080 Z" fill="#081522" opacity="0.55"/>
+
+  <!-- 四周轻微压暗 -->
+  <rect width="1920" height="1080" fill="url(#vignette)"/>
+</svg>

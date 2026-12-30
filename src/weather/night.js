@@ -33,6 +33,8 @@ precision mediump float;
 varying vec2 v_uv;
 uniform vec2 u_res;      // 画布像素尺寸
 uniform vec2 u_moon;     // 月亮中心：归一化坐标，x 向右、y 向上，以画布宽 / 高为 1（与太阳轨迹同一坐标系）
+uniform float u_yBase;   // 屏幕 y 重映射：screenY = u_yBase + u_yScale * u_moon.y（地平线对齐前景剪影最高山脊）
+uniform float u_yScale;
 uniform float u_night;      // 夜色 0~1（仅控制月晕在拂晓 / 黄昏的淡出；星星另由 u_starVis 控制）
 uniform float u_dpr;        // 设备像素比（星点与抗锯齿按设备无关像素保持视觉大小一致）
 uniform float u_spin;       // 月球天平动经度偏移（弧度，±0.14 左右），潮汐锁定下的轻微摆动
@@ -80,7 +82,7 @@ void main() {
   vec3 col = vec3(0.0);
 
   // ---- 月亮：圆盘（真实月面贴图做球面映射 + 真实月相照明）+ 双层月晕 ----
-  vec2 mpos = vec2(u_moon.x * aspect, u_moon.y);
+  vec2 mpos = vec2(u_moon.x * aspect, u_yBase + u_yScale * u_moon.y);
   vec2 p = vec2(uv.x * aspect, uv.y);
   float R = MOON_RADIUS;
   vec2 dq = (p - mpos) / R;
@@ -161,6 +163,8 @@ uniform float u_starVis; // 星空整体可见度 0~1（太阳贴近地平线及
 uniform float u_time;    // 秒（极轻微闪烁）
 uniform float u_dpr;     // 设备像素比
 uniform float u_moonLight; // 月光强度 0~1，满月附近会压低星空
+uniform float u_yBase;     // 屏幕 y 重映射：screenY = u_yBase + u_yScale * sy
+uniform float u_yScale;
 varying vec3 v_color;
 varying float v_bright;
 
@@ -187,6 +191,7 @@ void main() {
   float aspect = u_res.x / max(u_res.y, 1.0);
   float sx = 0.5 + 0.8 * (right / safeDenom) / aspect;
   float sy = 0.8 * (up / safeDenom);
+  sy = u_yBase + u_yScale * sy;
   float visible = step(0.02, denom) * step(0.0, up)
     * step(0.0, sx) * step(sx, 1.0) * step(0.0, sy) * step(sy, 1.0);
   if (visible > 0.5) {
@@ -226,6 +231,8 @@ varying float v_bright;
 uniform vec2 u_res;      // 画布像素尺寸
 uniform vec2 u_moon;     // 月亮中心（归一化坐标，y 向上）
 uniform float u_moonLight; // 月亮是否可见（>0 时星点在月面圆盘内被遮挡）
+uniform float u_yBase;   // 与月亮着色器相同的屏幕 y 重映射
+uniform float u_yScale;
 const float MOON_RADIUS = 0.034;
 
 void main() {
@@ -235,7 +242,7 @@ void main() {
   // 月面圆盘遮挡：月亮整体用半透明叠加绘制，暗面接近透明，需要单独把圆盘内的星点剔除
   if (u_moonLight > 0.001) {
     float aspect = u_res.x / u_res.y;
-    vec2 mpos = vec2(u_moon.x * aspect, u_moon.y);
+    vec2 mpos = vec2(u_moon.x * aspect, u_yBase + u_yScale * u_moon.y);
     vec2 sp = vec2(gl_FragCoord.x / u_res.y, gl_FragCoord.y / u_res.y);
     if (length(sp - mpos) < MOON_RADIUS * 1.01) discard;
   }
@@ -348,6 +355,8 @@ export function createNightLayer(gl, bindAttribs) {
   const uMoonLight = gl.getUniformLocation(program, 'u_moonLight');
   const uMapReady = gl.getUniformLocation(program, 'u_mapReady');
   const uMap = gl.getUniformLocation(program, 'u_map');
+  const uYBase = gl.getUniformLocation(program, 'u_yBase');
+  const uYScale = gl.getUniformLocation(program, 'u_yScale');
   gl.useProgram(program);
   gl.uniform1i(uMap, 0);
 
@@ -390,6 +399,8 @@ export function createNightLayer(gl, bindAttribs) {
     night: gl.getUniformLocation(starProgram, 'u_starVis'),
     time: gl.getUniformLocation(starProgram, 'u_time'),
     dpr: gl.getUniformLocation(starProgram, 'u_dpr'),
+    yBase: gl.getUniformLocation(starProgram, 'u_yBase'),
+    yScale: gl.getUniformLocation(starProgram, 'u_yScale'),
   };
 
   // 真实月面贴图：外部 JPG 异步加载后上传为 2 的幂尺寸纹理（256×128：经度方向 REPEAT 无缝、纬度方向 CLAMP、三线性 mipmap）
@@ -440,6 +451,8 @@ export function createNightLayer(gl, bindAttribs) {
     phaseDir = 0,
     moonLight = 0,
     latitude = 35,
+    yBase = 0,
+    yScale = 1,
   }) {
     if (night <= 0.001 && moonLight <= 0.001 && stars <= 0.001) return;
     // 1) 月亮 + 月晕
@@ -449,6 +462,8 @@ export function createNightLayer(gl, bindAttribs) {
     gl.bindTexture(gl.TEXTURE_2D, moonMap);
     gl.uniform2f(uRes, pxWidth, pxHeight);
     gl.uniform2f(uMoon, moonX, moonY);
+    gl.uniform1f(uYBase, yBase);
+    gl.uniform1f(uYScale, yScale);
     gl.uniform1f(uNight, night);
     gl.uniform1f(uDpr, dpr);
     gl.uniform1f(uSpin, spin);
@@ -469,6 +484,8 @@ export function createNightLayer(gl, bindAttribs) {
       ]);
       gl.uniform2f(starU.res, pxWidth, pxHeight);
       gl.uniform2f(starU.moon, moonX, moonY);
+      gl.uniform1f(starU.yBase, yBase);
+      gl.uniform1f(starU.yScale, yScale);
       gl.uniform1f(starU.moonLight, moonLight);
       gl.uniform1f(starU.sky, sky);
       gl.uniform1f(starU.lat, lat);

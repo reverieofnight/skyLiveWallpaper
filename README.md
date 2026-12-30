@@ -1,10 +1,12 @@
 # 晴天 · 天空与日月
 
-一个独立的 Wallpaper Engine Web 动态壁纸：把主项目 [simpleWebLiveWallpaper](https://github.com/reverieofnight/simpleWebLiveWallpaper) 中被清理掉的**复杂晴天效果**完整提取出来——真实天文驱动的物理天空、体积薄云、HDR 太阳、真实月相与亮星，以及关闭天空背景时的独立太阳光晕。
+一个独立的 Wallpaper Engine Web 动态壁纸：把主项目 [simpleWebLiveWallpaper](https://github.com/reverieofnight/simpleWebLiveWallpaper) 中被清理掉的**复杂晴天效果**完整提取出来，并以「实时物理天空 + 简约远山剪影前景」的方式呈现——真实天文驱动的物理天空、体积薄云、HDR 太阳、真实月相与亮星在画布底层实时变化，简约的远山湖景剪影覆盖在画布上方，落到山脊后的太阳、月亮与星点自然被遮挡，日出日落从山后升起与落下。
+
+**在线体验**：<https://reverieofnight.github.io/simpleSunnySkyWallpaper/>（由 GitHub Pages 自动部署）
 
 ![预览](public/preview.jpg)
 
-> 预览图：4 月某日 08:30，太阳与残月同现（日月同天），天空背景开启。
+> 预览图：4 月某日 08:30，太阳与残月同现（日月同天）。
 
 ## 特性
 
@@ -13,31 +15,42 @@
 - **HDR 太阳与电影级曝光**：太阳是带临边昏暗的 HDR 圆盘，低空按大气折射纵向压扁约 0.84 倍；ACES filmic 高光滚降 + 随太阳高度变化的自动曝光与正午曝光抑制，过曝处自然溢出为白热核心。
 - **真实日月星历**：内置简化 Meeus 太阳 / 月亮星历（JD、LST、赤经赤纬、地平坐标、折射、相位角、照面率、天平动），使用固定朝南 / 朝北的球极天空视窗；默认观测坐标北纬 35°、东经 120°，可在 WE 面板修改。
 - **真实月相与 519 颗亮星**：月面使用 NASA SVS CGI Moon Kit 贴图，按真实月相、亮面朝向与潮汐锁定天平动渲染；星点按恒星时绕天极旋转（约 15°/小时），颜色由 B-V 色指数换算、亮度按星等分布。月亮高于地平线即可出现，因此白天也会出现「日月同天」。
-- **独立太阳光效**：关闭「天空背景」后切换为壁纸叠加模式，绘制过曝平顶白热核心 + 四层 Moffat 点扩散绽放 + 低空规则橙黄圆盘 + 极轻微暖色色散环，冬季保留幻日；与物理天空中的太阳保持同一视角尺寸、位置与低空压扁。不含飘动粒子、镜头鬼影或图形化星芒。
+- **简约前景剪影**：由远 / 中 / 近景山、山间薄雾、湖面与水面反光、水岸松林剪影与倒影组成的扁平插画前景，始终覆盖在天空画布之上；天体投影的地平线对齐山脊最高点（自画布底部约 40.5% 高度），太阳与月亮会真实地从山后升起 / 落下，星点落到剪影以下即被遮挡；前景亮度随日光系数平滑变化，夜间自动压暗（约 55%）与实时夜空协调。
 - **昼夜与四季**：开启「随时间变化」跟随系统时间实时计算天色与日月位置；关闭后由「特效时间」固定场景时刻。季节影响大气浑浊度 / 瑞利 / Mie / 云量 / 云相位与晨昏配色。
-- **省电与健壮性**：30fps 限帧；等待 `webglcontextlost` / `webglcontextrestored` 自动重建；WebGL 不可用时保留静态远山背景。
+- **省电与健壮性**：30fps 限帧；等待 `webglcontextlost` / `webglcontextrestored` 自动重建；关闭「开启晴天效果」或 WebGL 不可用时保留静态远山底图。
 
 ## 设置项
 
 | 设置 | 说明 | 默认 |
 | --- | --- | --- |
-| 开启晴天效果 | 总开关；关闭后隐藏天空、太阳、月亮与星空，只保留静态背景 | 开启 |
-| 天空背景（遮盖壁纸） | 开启时绘制完整不透明天空（物理天空 + 云层 + 太阳 + 夜间月亮星空）；关闭后改为壁纸叠加模式，显示远山背景与独立太阳光晕 | 开启 |
-| 光效亮度（%） | 20 ~ 200，调节太阳 / 月亮 / 星空整体亮度；夜间会随日光系数自动衰减 | 100 |
-| 特效强度（%） | 10 ~ 300，映射晴天环境泛光强度（与主项目相同映射） | 100 |
+| 开启晴天效果 | 总开关；关闭后停用实时天空与前景剪影，只保留静态远山底图 | 开启 |
+| 光效亮度（%） | 20 ~ 200，调节太阳亮度；夜间会随日光系数自动衰减 | 100 |
+| 特效强度（%） | 10 ~ 300，映射太阳圆盘与眩光的可见度（沿用主项目强度→比例映射） | 100 |
 | 季节 | 自动 / 春 / 夏 / 秋 / 冬；自动按当前月份判定 | 自动 |
 | 随时间变化 | 开启后跟随系统时间；关闭后固定为「特效时间」对应的时刻 | 开启 |
 | 特效时间（HH:MM） | 仅关闭「随时间变化」时显示，格式非法时回退 `13:30` | 13:30 |
 | 观测纬度（-90~90） | 决定日月高度、方位、昼长与星空可见范围；留空或非法回退 35 | 35 |
 | 观测经度（-180~180） | 决定地方恒星时与日出日落时刻；留空或非法回退 120 | 120 |
+| 显示调试 | 开启后在画面右下角添加设置按钮，点击弹出 / 收起调试面板悬浮窗 | 关闭 |
 
 ## 开发与构建
 
 ```bash
 npm install
-npm run dev     # 本地预览，默认 http://localhost:5173
-npm run build   # 构建并直接输出到 Wallpaper Engine myprojects 目录
+npm run dev         # 本地预览，默认 http://localhost:5173
+npm run build       # 构建并直接输出到 Wallpaper Engine myprojects 目录
+npm run build:web   # 生成单文件 dist/index.html（浏览器直接打开 / GitHub Pages）
 ```
+
+### 浏览器直接运行（无需服务器 / GitHub Pages）
+
+`npm run build:web` 会把 JS、CSS、SVG 与月面贴图全部内联进单个 `dist/index.html`（约 100 KB），不存在 `file://` 下的 ES module / CORS 限制：
+
+- 双击 `dist/index.html` 即可直接运行，无需任何本地服务器
+- `dist/` 可直接托管到任意静态空间；推送到 `main` 分支后，`.github/workflows/pages.yml` 会自动执行 `npm run build:web` 并部署到 GitHub Pages
+- 仓库 Pages 设置需为「Source: GitHub Actions」（首次推送后如未自动开启，在仓库 Settings → Pages 中选择即可）
+
+`npm run build` 同样输出单文件 `index.html`（另带 `project.json`、`preview.jpg`），在 Wallpaper Engine 中直接加载即可。
 
 构建输出路径写在 [vite.config.js](vite.config.js)：
 
@@ -53,30 +66,39 @@ outDir: 'D:/SteamLibrary/steamapps/common/wallpaper_engine/projects/myprojects/s
 
 ```text
 ?enabled=1
-?skyBackdrop=0                              # 关闭天空背景，显示壁纸叠加模式
 ?brightness=120
 ?intensity=200
 ?season=summer                              # auto | spring | summer | autumn | winter
 ?daylight=0&effectTime=08:30                # 固定场景时刻（HH:MM）
 ?date=2026-04-15                            # 固定日期 YYYY-MM-DD（仅预览 / 截图用）
 ?latitude=35&longitude=120
+?debug=1                                    # 强制开启调试并展开面板（?debug=0 强制关闭；非 WE 环境默认开启）
 ```
 
-例如生成预览图使用的地址：
+例如：
 
 ```text
-http://localhost:5173/?daylight=0&effectTime=08:30&date=2026-04-15&season=spring
+http://localhost:5173/?daylight=0&effectTime=07:05&date=2026-12-30&season=winter
 ```
+
+### 调试面板
+
+在 Wallpaper Engine 设置面板打开「显示调试」（默认关闭）后，画面右下角会出现一个设置按钮，点击即可弹出 / 收起**底部居中**的调试面板悬浮窗（面板右上角 `×` 关闭）。面板参考主项目预览页底部 dock 的样式：深色玻璃底板、暖金激活态的分段按钮（开关 / 季节 / 快捷时段），一行展示实时读数，下方紧凑排列滑块、日期与快捷操作。
+
+非 WE 环境（普通浏览器打开开发服务器或构建产物）默认自动显示调试悬浮窗：页面启动后若约 0.8 秒内没有收到 WE 的 `applyUserProperties` 属性回调，即判定为非 WE 环境并自动开启调试；本地开发（`npm run dev`）无需等待直接展开。`?debug=0` 强制关闭，`?debug=1` 强制开启。
+
+面板可直接拖动全部设置项（开关、亮度、强度、季节、特效时间与快捷时段、日期、经纬度），实时重算并显示当前太阳高度 / 方位、月亮高度 / 照面率、日光系数与星空可见度，等价于在 Wallpaper Engine 面板里调参，便于快速预览效果与截图。
 
 ## 技术细节
 
 - **渲染管线**（[src/weatherRenderer.js](src/weatherRenderer.js)）：单块全屏 `<canvas>` + 预乘 alpha 混合（`ONE, ONE_MINUS_SRC_ALPHA`），每帧顺序：
-  1. 天空背景开启：`skyBackdrop.js` 绘制不透明天空（含太阳圆盘与云层），跳过独立太阳着色器；
-  2. 天空背景关闭：`sunny.js` 绘制独立太阳光晕；
-  3. `night.js` 叠加月亮与真实亮星（不清屏，可与白天太阳同帧出现）。
+  1. `skyBackdrop.js` 绘制不透明实时物理天空（含太阳圆盘与云层）；
+  2. `night.js` 叠加月亮与真实亮星（不清屏，可与白天太阳同帧出现）；
+  3. 画布上方的 `#foreground` 前景剪影层（`bg-hills-fore.svg`）遮挡地平线以下的天体。
+- **前景地平线对齐**：`skyView.js` 导出 `FOREGROUND_HORIZON_Y = 0.405`（山脊剪影最高点，自画布底部计）。天空着色器的逆投影反算、太阳 / 月亮屏幕位置与星空顶点投影统一使用同一组屏幕 y 重映射 `screenY = yBase + yScale · canonicalY`，使 `alt = 0°` 落在山脊上、0°~90° 天穹完整位于剪影之上；关闭「开启晴天效果」时画布清为透明并停用天空绘制，露出静态底图 `bg-hills.svg`。
 - **天文与时间**：`ephemeris.js`（星历）→ `skyView.js`（固定视角球极投影）→ `daylight.js`（日光系数、色温、夜色、月相与可见度）→ `main.js`（每 30 秒刷新、窗口尺寸变化 / 可见性恢复时立即重算）。
-- **着色器**：`skyBackdrop.js` 内的 GLSL 包含 Preetham 模型、烘焙梯度噪声云、ACES 与自动曝光；独立太阳与月亮星空分别在 `sunny.js` / `night.js` 中。
-- **资源**：月面贴图 `src/weather/assets/moon_map_256.jpg`（256×128，NASA SVS CGI Moon Kit）；关闭天空背景时的静态远山底图 `src/assets/bg-hills.svg`。
+- **着色器**：`skyBackdrop.js` 内的 GLSL 包含 Preetham 模型、烘焙梯度噪声云、ACES 与自动曝光；月亮与星空在 `night.js` 中。
+- **资源**：月面贴图 `src/weather/assets/moon_map_256.jpg`（256×128，NASA SVS CGI Moon Kit）；完整静态远山底图 `src/assets/bg-hills.svg`（关闭效果 / WebGL 降级）；前景剪影层 `src/assets/bg-hills-fore.svg`（画布之上，遮挡天体）。
 - **属性回调**：监听 `window.wallpaperPropertyListener.applyUserProperties`，对每项输入做类型校验与范围夹取，参数变化立即重算天空状态并平滑过渡。
 
 ## 项目结构
@@ -91,13 +113,13 @@ simpleSunnySkyWallpaper/
 │   └── preview.jpg             # 预览图（1920×1080）
 └── src/
     ├── main.js                 # 属性解析 / 场景时间 / 天空状态刷新 / 渲染循环
-    ├── weatherRenderer.js      # 天空 + 独立太阳 + 月亮星空渲染器（30fps）
-    ├── style.css               # 静态底图与画布布局
+    ├── weatherRenderer.js      # 实时天空 + 月亮星空渲染器（30fps）
+    ├── style.css               # 静态底图、画布与前景剪影层布局
     ├── assets/
-    │   └── bg-hills.svg        # 天空背景关闭时的远山底图
+    │   ├── bg-hills.svg        # 完整静态远山底图（关闭晴天效果 / WebGL 降级）
+    │   └── bg-hills-fore.svg   # 前景剪影层（画布之上，遮挡日月星辰）
     └── weather/
         ├── skyBackdrop.js      # Preetham 物理天空 + 体积薄云 + HDR 太阳
-        ├── sunny.js            # 壁纸叠加模式独立太阳光效
         ├── night.js            # 月亮（真实月相 / 贴图）与亮星
         ├── stars.js            # 519 颗真实亮星数据
         ├── daylight.js         # 日光 / 夜色 / 月相可见度
@@ -110,4 +132,4 @@ simpleSunnySkyWallpaper/
 
 ## 来源
 
-本项目的天空、云层、太阳、月相、亮星、星历与季节效果提取自 [simpleWebLiveWallpaper](https://github.com/reverieofnight/simpleWebLiveWallpaper) 中被删除的复杂晴天特效，完整保留了最终物理天空版本（`skyBackdrop.js`、`sunny.js` 等）；作为独立壁纸项目继续保留这份效果。
+本项目的天空、云层、太阳、月相、亮星、星历与季节效果提取自 [simpleWebLiveWallpaper](https://github.com/reverieofnight/simpleWebLiveWallpaper) 中被删除的复杂晴天特效，完整保留了最终物理天空版本（`skyBackdrop.js`、`night.js` 等），并新增了覆盖在画布之上的简约远山剪影前景层（`bg-hills-fore.svg`）；作为独立壁纸项目继续保留这份效果。
