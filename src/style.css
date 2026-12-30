@@ -7,7 +7,7 @@ body {
   background: #0b1626;
 }
 
-/* 关闭「开启晴天效果」时的静态远山底图（WebGL 不可用时也作为降级背景） */
+/* 静态远山底图（WebGL 不可用时的降级背景） */
 #backdrop {
   position: fixed;
   inset: 0;
@@ -18,7 +18,7 @@ body {
   background-color: #1b4380;
 }
 
-/* 实时天空画布：位于静态底图之上、前景剪影层之下（物理天空不透明铺满，关闭晴天效果时清为透明） */
+/* 实时天空画布：位于静态底图之上、前景剪影层之下（物理天空不透明铺满） */
 #sky {
   position: fixed;
   inset: 0;
@@ -28,12 +28,12 @@ body {
   pointer-events: none;
 }
 
-/* 实时天空模式（开启晴天效果）下的前景剪影层：位于画布之上，遮挡落到山体 / 湖面后的太阳、月亮与星点；
+/* 前景剪影层：位于画布之上，遮挡落到山体 / 湖面后的太阳、月亮与星点；
    剪影亮度随日光系数（--sky-daylight）平滑变化，夜间自动压暗，与实时夜空协调 */
 #foreground {
   position: fixed;
   inset: 0;
-  display: none;
+  display: block;
   pointer-events: none;
   background-image: url('./assets/bg-hills-fore.svg');
   background-position: center;
@@ -41,10 +41,6 @@ body {
   background-repeat: no-repeat;
   filter: brightness(calc(0.55 + 0.45 * var(--sky-daylight, 1)));
   transition: filter 1.2s linear;
-}
-
-body.sky-live #foreground {
-  display: block;
 }
 
 /* ---------------------------------------------------------------------------
@@ -57,11 +53,11 @@ body.sky-live #foreground {
   bottom: 16px;
   z-index: 11;
   display: none;
-  width: min(960px, calc(100vw - 28px));
-  max-height: min(58vh, 460px);
+  width: min(920px, calc(100vw - 28px));
+  max-height: min(64vh, 440px);
   overflow-y: auto;
   box-sizing: border-box;
-  padding: 10px 16px 13px;
+  padding: 11px 16px 13px;
   border: 1px solid rgba(160, 180, 210, 0.22);
   border-radius: 16px;
   background: rgba(12, 16, 24, 0.74);
@@ -77,21 +73,21 @@ body.sky-live #foreground {
   display: block;
 }
 
-.debug-head {
+/* 顶栏：左侧实时读数，右侧全局操作 */
+.debug-topbar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 6px 12px;
-  padding-bottom: 8px;
+  gap: 10px;
+  padding-bottom: 9px;
   border-bottom: 1px solid rgba(160, 180, 210, 0.16);
 }
 
-/* 时间预览控制组：播放 / 速度 / 此刻 */
+/* 时间流速控制组：实时 / 加速 / 倍速 / 此刻 */
 .debug-transport {
   display: flex;
-  flex: none;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
 }
 
 .debug-transport .debug-seg-group {
@@ -106,14 +102,6 @@ body.sky-live #foreground {
 .debug-seg-group.is-disabled .dbg-seg {
   opacity: 0.38;
   cursor: default;
-}
-
-.debug-title {
-  flex: none;
-  font-weight: 600;
-  font-size: 12.5px;
-  letter-spacing: 0.6px;
-  color: #f4f7fb;
 }
 
 .debug-readout {
@@ -163,10 +151,11 @@ body.sky-live #foreground {
   color: #ffffff;
 }
 
+/* 两行网格：第一行时间流速 + 特效时间（各占两列），第二行季节 / 日期 / 纬度 / 经度 */
 .debug-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 9px 20px;
+  grid-template-columns: 1.25fr 0.95fr 0.95fr 0.95fr;
+  gap: 11px 18px;
   margin-top: 10px;
 }
 
@@ -177,8 +166,8 @@ body.sky-live #foreground {
   min-width: 0;
 }
 
-.debug-field.is-disabled {
-  opacity: 0.5;
+.debug-field-span2 {
+  grid-column: span 2;
 }
 
 .debug-label {
@@ -277,6 +266,11 @@ body.sky-live #foreground {
   }
 }
 
+/* 面板展开时隐藏右下角设置按钮，避免窄屏下与面板重叠 */
+body.debug-open .debug-fab {
+  display: none;
+}
+
 /* 调试设置按钮：固定在右下角，点击弹出 / 收起调试面板 */
 .debug-fab {
   position: fixed;
@@ -303,4 +297,37 @@ body.sky-live #foreground {
   background: rgba(34, 42, 56, 0.92);
   color: #f6d7a4;
   transform: scale(1.06);
+}
+
+/* 左上角实时 FPS 显示：默认跟随调试模式显隐，?fps=1 / ?fps=0 可强制开关 */
+.fps-badge {
+  position: fixed;
+  left: 14px;
+  top: 14px;
+  z-index: 10;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid rgba(160, 180, 210, 0.22);
+  border-radius: 999px;
+  background: rgba(12, 16, 24, 0.74);
+  color: #9fb0c8;
+  font: 11.5px/1.5 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(10px);
+  pointer-events: none;
+  user-select: none;
+}
+
+.fps-badge.is-visible {
+  display: flex;
+}
+
+.fps-badge b {
+  min-width: 2ch;
+  color: #f7d39b;
+  font-weight: 600;
+  text-align: right;
 }

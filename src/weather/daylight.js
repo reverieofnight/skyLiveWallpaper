@@ -264,7 +264,7 @@ export function getNightState(date = new Date(), latitude = DEFAULT_LATITUDE, lo
   return getSkyState(date, latitude, longitude).night;
 }
 
-// 关闭「随时间变化」时太阳默认位置对应的本地时刻：13:30
+// 太阳默认参考位置对应的本地时刻：13:30
 export const SUNNY_DEFAULT_CLOCK_MINUTES = 13 * 60 + 30;
 
 // 解析面板「观测纬度」输入：留空或非法（非十进制数字、超范围）返回 null（回退默认值），有效时返回 -90~90 的数值

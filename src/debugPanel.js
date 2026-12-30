@@ -28,6 +28,9 @@ export function isDevDebugDefault(query) {
   return !query.has('debug') && import.meta.env.DEV;
 }
 
+// 调试面板的时间流速与场景时刻仅保存在内存中：开关面板不清空，刷新页面即回到默认
+const runtimeFlow = { flowMode: 'live', playSpeed: 1, sceneMs: 0, pausedAt: 0 };
+
 function minutesToClock(minutes) {
   const m = ((Math.round(minutes) % 1440) + 1440) % 1440;
   const hh = String(Math.floor(m / 60)).padStart(2, '0');
@@ -55,11 +58,6 @@ function todayDateText() {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
-function nowMinutes() {
-  const now = new Date();
-  return now.getHours() * 60 + now.getMinutes();
-}
-
 // 页面右下角的设置按钮：点击弹出 / 收起调试面板悬浮窗
 export function createDebugButton({ onClick }) {
   const button = document.createElement('button');
@@ -78,34 +76,36 @@ export function createDebugButton({ onClick }) {
   return button;
 }
 
-export function createDebugPanel({ state, defaults, normalize, onChange, onDateChange, onSeasonSelect, initialDate = '', getReadout }) {
+export function createDebugPanel({ state, defaults, normalize, onChange, onDateChange, onSeasonSelect, initialDate = '', getReadout, onFlowStateChange }) {
   const root = document.createElement('div');
   root.className = 'debug-panel';
   root.innerHTML = `
-    <div class="debug-head">
-      <span class="debug-title">调试面板</span>
+    <div class="debug-topbar">
       <div class="debug-readout" data-role="readout"></div>
-      <div class="debug-transport">
-        <div class="debug-seg-group" data-role="mode">
-          <button type="button" class="dbg-seg" data-mode="live" aria-pressed="false" title="实时：跟随系统真实时间走时（等同开启「随时间变化」）">实时</button>
-          <button type="button" class="dbg-seg" data-mode="accel" aria-pressed="false" title="加速：从当前特效时间开始按所选倍速快速循环 24 小时（1× 30 秒走完一天）">加速</button>
-        </div>
-        <div class="debug-seg-group" data-role="speeds">
-          <button type="button" class="dbg-seg" data-speed="1" title="1×：30 秒走完一天">1×</button>
-          <button type="button" class="dbg-seg" data-speed="2" title="2×：15 秒走完一天">2×</button>
-          <button type="button" class="dbg-seg" data-speed="4" title="4×：约 7.5 秒走完一天">4×</button>
-        </div>
-        <button type="button" class="dbg-seg" data-role="now" title="跳回当前真实日期与时刻，并恢复实时走时">此刻</button>
-      </div>
       <button type="button" class="debug-reset" data-role="reset">恢复默认</button>
       <button type="button" class="debug-close" data-role="close" aria-label="关闭调试面板" title="关闭">×</button>
     </div>
     <div class="debug-grid">
-      <div class="debug-field">
-        <div class="debug-label"><span>开关</span></div>
-        <div class="debug-seg-group">
-          <button type="button" class="dbg-seg" data-toggle="enabled" aria-pressed="false" title="总开关：关闭后停用实时天空与前景剪影，只显示静态远山底图">晴天效果</button>
-          <button type="button" class="dbg-seg" data-toggle="daylight" aria-pressed="false" title="开启后跟随系统真实时间；关闭后固定为「特效时间」">随时间变化</button>
+      <div class="debug-field debug-field-span2">
+        <div class="debug-label"><span>时间流速</span></div>
+        <div class="debug-transport">
+          <div class="debug-seg-group" data-role="mode">
+            <button type="button" class="dbg-seg" data-mode="live" aria-pressed="false" title="实时：按 1× 真实流速推进当前场景时间（与加速切换不回跳）">实时</button>
+            <button type="button" class="dbg-seg" data-mode="accel" aria-pressed="false" title="加速：按所选倍速快速推进当前场景时间（1× 30 秒走完一天，与实时切换不回跳）">加速</button>
+          </div>
+          <div class="debug-seg-group" data-role="speeds">
+            <button type="button" class="dbg-seg" data-speed="1" title="1×：30 秒走完一天">1×</button>
+            <button type="button" class="dbg-seg" data-speed="2" title="2×：15 秒走完一天">2×</button>
+            <button type="button" class="dbg-seg" data-speed="4" title="4×：约 7.5 秒走完一天">4×</button>
+          </div>
+          <button type="button" class="dbg-seg" data-role="now" title="跳回当前真实日期与时刻，并恢复实时走时">此刻</button>
+        </div>
+      </div>
+      <div class="debug-field debug-field-span2">
+        <div class="debug-label"><span>特效时间</span><b data-value="effectTime"></b></div>
+        <input type="range" name="debug-time" aria-label="特效时间" data-key="time" min="0" max="1435" step="5" />
+        <div class="debug-chips">
+          ${TIME_PRESETS.map(([m, label, title]) => `<button type="button" data-preset="${m}" title="${title}">${label}</button>`).join('')}
         </div>
       </div>
       <div class="debug-field">
@@ -120,21 +120,6 @@ export function createDebugPanel({ state, defaults, normalize, onChange, onDateC
       <div class="debug-field">
         <div class="debug-label"><span>日期</span></div>
         <input type="date" name="debug-date" aria-label="日期" data-key="date" />
-      </div>
-      <div class="debug-field" data-row="time">
-        <div class="debug-label"><span>特效时间</span><b data-value="effectTime"></b></div>
-        <input type="range" name="debug-time" aria-label="特效时间" data-key="time" min="0" max="1435" step="5" />
-        <div class="debug-chips">
-          ${TIME_PRESETS.map(([m, label, title]) => `<button type="button" data-preset="${m}" title="${title}">${label}</button>`).join('')}
-        </div>
-      </div>
-      <div class="debug-field">
-        <div class="debug-label"><span>光效亮度</span><b data-value="brightness"></b></div>
-        <input type="range" name="debug-brightness" aria-label="光效亮度" data-key="brightness" min="20" max="200" step="5" />
-      </div>
-      <div class="debug-field">
-        <div class="debug-label"><span>特效强度</span><b data-value="intensity"></b></div>
-        <input type="range" name="debug-intensity" aria-label="特效强度" data-key="intensity" min="10" max="300" step="5" />
       </div>
       <div class="debug-field">
         <div class="debug-label"><span>观测纬度</span><b data-value="latitude"></b></div>
@@ -151,14 +136,8 @@ export function createDebugPanel({ state, defaults, normalize, onChange, onDateC
   const controls = {
     time: $('[data-key="time"]'),
     date: $('[data-key="date"]'),
-    brightness: $('[data-key="brightness"]'),
-    intensity: $('[data-key="intensity"]'),
     latitude: $('[data-key="latitude"]'),
     longitude: $('[data-key="longitude"]'),
-  };
-  const toggleButtons = {
-    enabled: $('[data-toggle="enabled"]'),
-    daylight: $('[data-toggle="daylight"]'),
   };
   const seasonButtons = Array.from(root.querySelectorAll('[data-season]'));
   const speedGroup = $('[data-role="speeds"]');
@@ -166,176 +145,178 @@ export function createDebugPanel({ state, defaults, normalize, onChange, onDateC
   const liveButton = $('[data-mode="live"]');
   const accelButton = $('[data-mode="accel"]');
   const nowButton = $('[data-role="now"]');
-  const timeRow = $('[data-row="time"]');
   const readoutEl = $('[data-role="readout"]');
   const valueOf = (key) => root.querySelector(`[data-value="${key}"]`);
   // 日期输入框始终显示具体日期：默认值为当前场景日期（todayDateText），随季节 / 此刻 / 手动选择更新
   let currentDate = initialDate || todayDateText();
-  // 时间预览状态：播放中按速度推进 playMinutes，到 24:00 回绕
-  let playing = false;
-  let playSpeed = 1;
-  let playMinutes = clockToMinutes(state.effectTime);
-  let playRaf = 0;
-  let playLastTick = 0;
-  let playLastSync = 0;
+  // 连续场景时钟：毫秒时间戳，始终按 flowSpeed 流逝；「实时」「加速」只改变流速，切换时不重置时间
+  // flowSpeed 单位：场景秒 / 真实秒（0 = 固定时刻，1 = 实时 1×，加速 = 1440×60 / 30 × playSpeed）
+  // 当前日期与时刻不存储，每次加载都从系统此刻开始
+  let sceneMs = Date.now();
+  let flowSpeed = 1;
+  let playSpeed = [1, 2, 4].includes(runtimeFlow.playSpeed) ? runtimeFlow.playSpeed : 1;
+  let clockRaf = 0;
+  let clockLastTick = 0;
+  // 仅恢复内存中的时间流速与场景时刻：实时对齐系统此刻；加速补算关闭期间流逝；固定保持原时刻
+  let initialFlowSpeed = 1;
+  const elapsedMs = runtimeFlow.pausedAt ? Math.max(0, Date.now() - runtimeFlow.pausedAt) : 0;
+  if (runtimeFlow.flowMode === 'fixed') {
+    sceneMs = runtimeFlow.sceneMs || Date.now();
+    initialFlowSpeed = 0;
+  } else if (runtimeFlow.flowMode === 'accel') {
+    sceneMs = (runtimeFlow.sceneMs || Date.now()) + elapsedMs * accelSpeed() * 1000;
+    initialFlowSpeed = accelSpeed();
+  }
+  runtimeFlow.pausedAt = 0;
+
+  // 同步内存中的流速与时刻，不做任何磁盘 / 本地存储持久化
+  function persist() {
+    runtimeFlow.flowMode = flowSpeed <= 0 ? 'fixed' : flowSpeed === 1 ? 'live' : 'accel';
+    runtimeFlow.playSpeed = playSpeed;
+    runtimeFlow.sceneMs = sceneMs;
+  }
+  // 按内存中的流速启动连续时钟
+  setFlowSpeed(initialFlowSpeed);
+
+  function formatDateText(date) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  }
+
+  // 由日期文本 YYYY-MM-DD 与分钟数构造本地时间戳
+  function makeClockMs(dateText, minutes) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateText || ''));
+    const now = new Date();
+    const y = match ? Number(match[1]) : now.getFullYear();
+    const m = match ? Number(match[2]) - 1 : now.getMonth();
+    const d = match ? Number(match[3]) : now.getDate();
+    const date = new Date(y, m, d, 0, 0, 0, 0);
+    const mm = ((Number(minutes) || 0) % 1440 + 1440) % 1440;
+    date.setMinutes(Math.floor(mm), Math.floor((mm % 1) * 60), 0);
+    return date.getTime();
+  }
+
+  function accelSpeed() {
+    // 1× 时 30 秒走完 24 小时：1440 分钟 × 60 秒 / 30 秒 = 2880 场景秒 / 真实秒
+    return ((1440 * 60) / DAY_PLAY_SECONDS) * playSpeed;
+  }
+
+  // 同步界面上的日期、特效时间与读数，使它们始终反映当前场景时钟（仅在变化时写 DOM）
+  function syncClockUI(date) {
+    const nextDate = formatDateText(date);
+    if (nextDate !== currentDate) currentDate = nextDate;
+    if (controls.date.value !== currentDate) controls.date.value = currentDate;
+    const minutes = date.getHours() * 60 + date.getMinutes();
+    const clock = minutesToClock(minutes);
+    if (controls.time.value !== String(minutes)) controls.time.value = String(minutes);
+    if (valueOf('effectTime').textContent !== clock) valueOf('effectTime').textContent = clock;
+  }
 
   // 倍率按钮仅在加速状态下可用，非加速状态整组置灰禁用
   function syncSpeedButtons() {
-    speedGroup.classList.toggle('is-disabled', !playing);
+    const accel = flowSpeed > 1;
+    speedGroup.classList.toggle('is-disabled', !accel);
     for (const button of speedButtons) {
-      const active = playing && Number(button.dataset.speed) === playSpeed;
-      button.disabled = !playing;
+      const active = accel && Number(button.dataset.speed) === playSpeed;
+      button.disabled = !accel;
       button.classList.toggle('is-active', active);
       button.setAttribute('aria-pressed', String(active));
     }
   }
 
-  // 时间模式按钮：「实时」在非加速且跟随真实时间时点亮，「加速」在快进预览时点亮；两者都不亮即固定时刻
+  // 时间模式按钮：「实时」= 1× 流速，「加速」= 快进流速，两者都不亮即流速 0 的固定时刻
   function syncModeButtons() {
-    const live = !playing && state.daylight === true;
+    const live = flowSpeed === 1;
+    const accel = flowSpeed > 1;
     liveButton.classList.toggle('is-active', live);
     liveButton.setAttribute('aria-pressed', String(live));
-    accelButton.classList.toggle('is-active', playing);
-    accelButton.setAttribute('aria-pressed', String(playing));
+    accelButton.classList.toggle('is-active', accel);
+    accelButton.setAttribute('aria-pressed', String(accel));
     syncSpeedButtons();
   }
 
   function syncFromState() {
     syncModeButtons();
-    toggleButtons.enabled.classList.toggle('is-active', state.enabled === true);
-    toggleButtons.enabled.setAttribute('aria-pressed', String(state.enabled === true));
-    toggleButtons.daylight.classList.toggle('is-active', state.daylight === true);
-    toggleButtons.daylight.setAttribute('aria-pressed', String(state.daylight === true));
     for (const button of seasonButtons) {
       const active = button.dataset.season === state.season;
       button.classList.toggle('is-active', active);
       button.setAttribute('aria-pressed', String(active));
     }
-    syncSpeedButtons();
-    controls.brightness.value = String(state.brightness);
-    controls.intensity.value = String(state.intensity);
-    // 「实时」模式下场景跟随系统时间，特效时间控件同步显示当前真实时刻
-    const displayMinutes = state.daylight === true ? nowMinutes() : clockToMinutes(state.effectTime);
-    controls.time.value = String(displayMinutes);
     controls.latitude.value = String(Math.round(toNumber(state.latitude, 35)));
     controls.longitude.value = String(Math.round(toNumber(state.longitude, 120)));
-    controls.date.value = currentDate;
-    valueOf('brightness').textContent = `${state.brightness}%`;
-    valueOf('intensity').textContent = `${state.intensity}%`;
-    valueOf('effectTime').textContent = minutesToClock(displayMinutes);
+    syncClockUI(new Date(sceneMs));
     valueOf('latitude').textContent = `${Math.round(toNumber(state.latitude, 35))}°`;
     valueOf('longitude').textContent = `${Math.round(toNumber(state.longitude, 120))}°`;
-    timeRow.classList.toggle('is-disabled', state.daylight === true);
   }
 
   function setFixedClock(minutes) {
-    // 手动拖时间滑块 / 点快捷时段：停止加速并锁定为固定时刻
-    stopPlay();
-    state.daylight = false;
-    toggleButtons.daylight.classList.remove('is-active');
-    toggleButtons.daylight.setAttribute('aria-pressed', 'false');
-    state.effectTime = minutesToClock(minutes);
-    playMinutes = ((minutes % 1440) + 1440) % 1440;
-    controls.time.value = String(Math.round(playMinutes));
-    valueOf('effectTime').textContent = state.effectTime;
-    timeRow.classList.remove('is-disabled');
-    syncModeButtons();
-    onChange();
+    // 手动拖时间滑块 / 点快捷时段：停止流逝并锁定为固定时刻
+    setFlowSpeed(0);
+    const m = ((Number(minutes) || 0) % 1440 + 1440) % 1440;
+    sceneMs = makeClockMs(currentDate, m);
+    syncClockUI(new Date(sceneMs));
+    onChange(sceneMs);
+    persist();
   }
 
-  // ---- 时间模式：实时 / 加速（速度倍率） ----
-  function playTick(now) {
-    if (!playing) return;
-    playRaf = window.requestAnimationFrame(playTick);
-    if (!playLastTick) playLastTick = now;
-    const dt = Math.min(0.2, Math.max(0, (now - playLastTick) / 1000));
-    playLastTick = now;
-    playMinutes = (playMinutes + dt * (1440 / DAY_PLAY_SECONDS) * playSpeed) % 1440;
-    state.daylight = false;
-    state.effectTime = minutesToClock(playMinutes);
-    controls.time.value = String(Math.round(playMinutes));
-    valueOf('effectTime').textContent = state.effectTime;
-    timeRow.classList.remove('is-disabled');
-    toggleButtons.daylight.classList.remove('is-active');
-    toggleButtons.daylight.setAttribute('aria-pressed', 'false');
-    if (now - playLastSync >= 50) {
-      playLastSync = now;
-      onChange();
-    }
+  // ---- 时间流速：实时（1×）/ 加速（按倍率）/ 固定（0） ----
+  function clockTick(now) {
+    if (flowSpeed <= 0) return;
+    clockRaf = window.requestAnimationFrame(clockTick);
+    if (!clockLastTick) clockLastTick = now;
+    const dt = Math.min(0.2, Math.max(0, (now - clockLastTick) / 1000));
+    clockLastTick = now;
+    sceneMs += dt * flowSpeed * 1000;
+    runtimeFlow.sceneMs = sceneMs;
+    const date = new Date(sceneMs);
+    syncClockUI(date);
+    onChange(sceneMs);
   }
 
-  function startPlay() {
-    if (playing) return;
-    // 从当前场景时刻开始加速：实时模式下就是此刻的真实时间
-    if (state.daylight === true) state.effectTime = minutesToClock(nowMinutes());
-    playing = true;
-    state.daylight = false;
-    toggleButtons.daylight.classList.remove('is-active');
-    toggleButtons.daylight.setAttribute('aria-pressed', 'false');
-    timeRow.classList.remove('is-disabled');
-    playMinutes = clockToMinutes(state.effectTime);
-    playLastTick = 0;
-    playLastSync = 0;
-    syncModeButtons();
-    playRaf = window.requestAnimationFrame(playTick);
-    onChange();
-  }
-
-  function stopPlay() {
-    if (!playing) return;
-    playing = false;
-    if (playRaf) {
-      window.cancelAnimationFrame(playRaf);
-      playRaf = 0;
+  // 只改变时间流速，不动 sceneMs：实时 / 加速之间切换时场景时间连续不回跳
+  function setFlowSpeed(speed) {
+    const wasRunning = flowSpeed > 0;
+    flowSpeed = Math.max(0, Number(speed) || 0);
+    if (flowSpeed > 0 && !clockRaf) {
+      clockLastTick = 0;
+      clockRaf = window.requestAnimationFrame(clockTick);
+    } else if (flowSpeed <= 0 && clockRaf) {
+      window.cancelAnimationFrame(clockRaf);
+      clockRaf = 0;
     }
     syncModeButtons();
+    if (onFlowStateChange) onFlowStateChange(flowSpeed > 1);
+    if (!wasRunning && flowSpeed > 0) onChange(sceneMs);
+    persist();
   }
 
   liveButton.addEventListener('click', () => {
-    // 实时：停止加速，恢复跟随系统真实时间走时（日期保持当前选择）
-    stopPlay();
-    const clock = minutesToClock(nowMinutes());
-    state.daylight = true;
-    state.effectTime = clock;
-    playMinutes = clockToMinutes(clock);
-    syncFromState();
-    onChange();
+    setFlowSpeed(1);
   });
   accelButton.addEventListener('click', () => {
-    if (!playing) startPlay();
+    setFlowSpeed(accelSpeed());
   });
   for (const button of speedButtons) {
     button.addEventListener('click', () => {
       const n = Number(button.dataset.speed);
       playSpeed = [1, 2, 4].includes(n) ? n : 1;
-      syncFromState();
-      if (playing) playLastTick = 0;
+      if (flowSpeed > 1) setFlowSpeed(accelSpeed());
+      else syncFromState();
+      persist();
     });
   }
   nowButton.addEventListener('click', () => {
-    stopPlay();
+    // 「此刻」是唯一跳回系统真实日期与时刻的入口
     const now = new Date();
-    const clock = minutesToClock(now.getHours() * 60 + now.getMinutes());
+    sceneMs = now.getTime();
     currentDate = todayDateText();
-    state.daylight = true;
-    state.effectTime = clock;
-    playMinutes = clockToMinutes(clock);
-    syncFromState();
+    setFlowSpeed(1);
+    syncClockUI(now);
     onDateChange('');
+    onChange(sceneMs);
+    persist();
   });
 
-  toggleButtons.enabled.addEventListener('click', () => {
-    state.enabled = !(state.enabled === true);
-    syncFromState();
-    onChange();
-  });
-  toggleButtons.daylight.addEventListener('click', () => {
-    const next = !(state.daylight === true);
-    if (next) stopPlay();
-    state.daylight = next;
-    syncFromState();
-    onChange();
-  });
   for (const button of seasonButtons) {
     button.addEventListener('click', () => {
       const value = button.dataset.season;
@@ -344,24 +325,16 @@ export function createDebugPanel({ state, defaults, normalize, onChange, onDateC
       if (value !== 'auto' && onSeasonSelect) {
         const dateText = onSeasonSelect(value);
         if (dateText) {
-          currentDate = dateText;
-          controls.date.value = dateText;
+          const d = new Date(sceneMs);
+          sceneMs = makeClockMs(dateText, d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60);
+          syncClockUI(new Date(sceneMs));
         }
       }
       syncFromState();
-      onChange();
+      onChange(sceneMs);
+      persist();
     });
   }
-  controls.brightness.addEventListener('input', () => {
-    state.brightness = normalize('brightness', controls.brightness.value);
-    valueOf('brightness').textContent = `${state.brightness}%`;
-    onChange();
-  });
-  controls.intensity.addEventListener('input', () => {
-    state.intensity = normalize('intensity', controls.intensity.value);
-    valueOf('intensity').textContent = `${state.intensity}%`;
-    onChange();
-  });
   controls.time.addEventListener('input', () => {
     setFixedClock(Number(controls.time.value));
   });
@@ -371,55 +344,80 @@ export function createDebugPanel({ state, defaults, normalize, onChange, onDateC
     });
   }
   controls.date.addEventListener('change', () => {
-    // 清空即回落到今天（保持输入框始终有具体日期）
+    // 清空即回落到今天（保持输入框始终有具体日期），切换日期时保留当前时分秒
     currentDate = controls.date.value || todayDateText();
-    controls.date.value = currentDate;
+    const d = new Date(sceneMs);
+    sceneMs = makeClockMs(currentDate, d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60);
+    syncClockUI(new Date(sceneMs));
     onDateChange(currentDate);
+    onChange(sceneMs);
+    persist();
   });
   controls.latitude.addEventListener('input', () => {
     state.latitude = normalize('latitude', controls.latitude.value);
     valueOf('latitude').textContent = `${state.latitude}°`;
+    persist();
   });
   controls.latitude.addEventListener('change', onChange);
   controls.longitude.addEventListener('input', () => {
     state.longitude = normalize('longitude', controls.longitude.value);
     valueOf('longitude').textContent = `${state.longitude}°`;
+    persist();
   });
   controls.longitude.addEventListener('change', onChange);
 
   $('[data-role="reset"]').addEventListener('click', () => {
-    stopPlay();
+    setFlowSpeed(0);
     playSpeed = 1;
     Object.assign(state, defaults);
     currentDate = todayDateText();
-    playMinutes = clockToMinutes(state.effectTime);
+    sceneMs = Date.now();
+    setFlowSpeed(1);
     syncFromState();
     onDateChange('');
+    onChange(sceneMs);
+    persist();
   });
   $('[data-role="close"]').addEventListener('click', () => close());
 
+  let lastReadoutHtml = '';
   function renderReadout() {
     if (!getReadout || !root.classList.contains('open')) return;
     const r = getReadout();
     if (!r) return;
     const seasonLabel = (SEASON_OPTIONS.find(([value]) => value === r.seasonKey) || ['', r.seasonKey])[1];
     const parts = [
-      `场景 <b>${r.dateText}</b> · ${seasonLabel}`,
+      `场景 <b>${seasonLabel}</b>`,
       `太阳 <b>${r.sunAlt.toFixed(1)}°</b> / ${r.sunAz.toFixed(0)}°`,
       `月亮 <b>${r.moonAlt.toFixed(1)}°</b> / ${Math.round(r.moonIllum * 100)}%`,
       `日光 <b>${r.dayFactor.toFixed(2)}</b> · 星空 <b>${r.stars.toFixed(2)}</b>`,
+      `FPS <b>${r.fps || '--'}</b>`,
     ];
-    readoutEl.innerHTML = parts.map((text) => `<span>${text}</span>`).join('');
+    const html = parts.map((text) => `<span>${text}</span>`).join('');
+    if (html !== lastReadoutHtml) {
+      readoutEl.innerHTML = html;
+      lastReadoutHtml = html;
+    }
   }
 
   function open() {
     root.classList.add('open');
+    document.body.classList.add('debug-open');
+    setFlowSpeed(flowSpeed);
     syncFromState();
     renderReadout();
   }
   function close() {
-    stopPlay();
+    // 收起面板只收起 UI：保持当前时间流速（含倍速与固定时刻）和场景时刻不变
     root.classList.remove('open');
+    document.body.classList.remove('debug-open');
+    persist();
+  }
+
+  // WE 属性面板改动时同步界面与存储，不重置已选择的时间流速
+  function syncFromWE() {
+    syncFromState();
+    persist();
   }
 
   syncFromState();
@@ -437,11 +435,21 @@ export function createDebugPanel({ state, defaults, normalize, onChange, onDateC
     isOpen() {
       return root.classList.contains('open');
     },
-    sync: syncFromState,
+    sync: syncFromWE,
     destroy() {
-      stopPlay();
+      persist();
+      runtimeFlow.pausedAt = Date.now();
+      if (clockRaf) {
+        window.cancelAnimationFrame(clockRaf);
+        clockRaf = 0;
+      }
+      flowSpeed = 0;
+      if (onFlowStateChange) onFlowStateChange(false);
       window.clearInterval(timer);
+      document.body.classList.remove('debug-open');
       root.remove();
+      // 关闭「显示调试」后交还 WE 属性控制的时间逻辑
+      onChange(null);
     },
   };
 }

@@ -2,11 +2,8 @@ import './style.css';
 import { createWeatherRenderer } from './weatherRenderer.js';
 import {
   getSkyState,
-  parseClockMinutes,
   parseLatitudeInput,
   parseLongitudeInput,
-  makeClockDate,
-  SUNNY_DEFAULT_CLOCK_MINUTES,
   DEFAULT_LATITUDE,
   DEFAULT_LONGITUDE,
 } from './weather/daylight.js';
@@ -17,30 +14,24 @@ import { createDebugButton, createDebugPanel, isDevDebugDefault } from './debugP
 
 // 与 Wallpaper Engine project.json 对应的属性默认值
 const DEFAULTS = {
-  enabled: true,
-  brightness: 100,
-  intensity: 100,
   season: 'auto',
-  daylight: true,
-  effectTime: '13:30',
   latitude: '35',
   longitude: '120',
   debug: false,
 };
 
-// 与主项目一致的强度到光效比例映射：10% ~ 300% 对应 6 ~ 36 档（太阳圆盘与眩光可见度约 0.17 ~ 1）
-const SUN_VIS_MIN_STEP = 6;
-const SUN_VIS_MAX_STEP = 36;
-const BRIGHTNESS_MIN = 20;
-const BRIGHTNESS_MAX = 200;
-const INTENSITY_MIN = 10;
-const INTENSITY_MAX = 300;
+// 太阳圆盘与眩光可见度：固定为原 100% 强度对应的档位（15 / 36），夜间随日光系数衰减为 0
+const SUN_VISIBILITY = 15 / 36;
 // 帧率策略：WE 环境按 WE「性能 → FPS」上报值限帧（未收到时用官方建议的 30）；
-// 浏览器等非 WE 环境不额外限帧，跟随显示器刷新率（rAF 本身按 vsync 触发）
+// 浏览器等非 WE 环境也主动限帧——实时天空变化极慢，30fps 足够顺滑且省电；
+// 仅调试面板「加速」预览时提到 60fps，保证快速推进昼夜时画面连续不跳帧。
+const BROWSER_REALTIME_FPS = 30;
+const BROWSER_ACCEL_FPS = 60;
 const WE_DEFAULT_FPS = 30;
 const WE_FPS_MIN = 2;
 const WE_FPS_MAX = 240;
 const SKY_REFRESH_MS = 30 * 1000;
+const FPS_SAMPLE_MS = 500;
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
@@ -52,24 +43,10 @@ function toBool(raw) {
 
 function normalize(key, raw) {
   switch (key) {
-    case 'enabled':
-    case 'daylight':
     case 'debug':
       return toBool(raw);
-    case 'brightness': {
-      const n = Number(raw);
-      return Number.isFinite(n) ? clamp(n, BRIGHTNESS_MIN, BRIGHTNESS_MAX) : DEFAULTS.brightness;
-    }
-    case 'intensity': {
-      const n = Number(raw);
-      return Number.isFinite(n) ? clamp(n, INTENSITY_MIN, INTENSITY_MAX) : DEFAULTS.intensity;
-    }
     case 'season':
       return raw === 'auto' || raw in SEASON_INDEX ? raw : 'auto';
-    case 'effectTime': {
-      const text = String(raw ?? '').trim();
-      return parseClockMinutes(text) != null ? text : DEFAULTS.effectTime;
-    }
     case 'latitude':
     case 'longitude':
       return String(raw ?? '').trim();
@@ -95,7 +72,7 @@ function parseDateOnly(text) {
 const state = { ...DEFAULTS };
 let forcedDate = null;
 
-// 开发 / 预览时可用 URL 参数覆盖（?daylight=0&effectTime=12:00&date=2026-06-21&season=summer）
+// 开发 / 预览时可用 URL 参数覆盖（?season=summer&date=2026-06-21&latitude=35&debug=1）
 const query = new URLSearchParams(window.location.search);
 for (const key of Object.keys(DEFAULTS)) {
   if (query.has(key)) {
@@ -115,6 +92,50 @@ let lastDrawTime = 0;
 let nextPacedAt = 0;
 let lastRefreshTime = 0;
 let destroyed = false;
+// 调试面板维护的连续场景时钟（毫秒时间戳）：实时 / 加速只改变它的流速，切换时不回跳；
+// 为 null 时直接跟随系统真实时间
+let sceneClockMs = null;
+let lastDaylightVar = '';
+
+// 实际渲染帧率统计：只统计真正执行 renderer.render 的帧（WE 限帧跳过的帧不计入）
+let fpsFrames = 0;
+let fpsWindowStart = 0;
+let currentFps = 0;
+let fpsBadge = null;
+let fpsValueEl = null;
+// ?fps=1 强制显示 / ?fps=0 强制隐藏；未指定时跟随调试模式
+const fpsOverride = query.has('fps') ? toBool(query.get('fps')) : null;
+
+function recordFpsFrame(now) {
+  if (!fpsWindowStart) fpsWindowStart = now;
+  fpsFrames += 1;
+  const elapsed = now - fpsWindowStart;
+  if (elapsed >= FPS_SAMPLE_MS) {
+    currentFps = Math.round((fpsFrames * 1000) / elapsed);
+    fpsFrames = 0;
+    fpsWindowStart = now;
+    if (fpsValueEl) fpsValueEl.textContent = String(currentFps);
+  }
+}
+
+function syncFpsBadge() {
+  const visible = fpsOverride !== null ? fpsOverride : state.debug;
+  if (visible && !fpsBadge) {
+    fpsBadge = document.createElement('div');
+    fpsBadge.id = 'fps-badge';
+    fpsBadge.className = 'fps-badge';
+    fpsBadge.innerHTML = `<span>FPS</span><b data-role="fps-value">--</b>`;
+    document.body.appendChild(fpsBadge);
+    fpsValueEl = fpsBadge.querySelector('[data-role="fps-value"]');
+  }
+  if (fpsBadge) {
+    fpsBadge.classList.toggle('is-visible', visible);
+    fpsBadge.title = weDetected
+      ? `Wallpaper Engine 性能 FPS 上限：${weFps}`
+      : `目标 ${getTargetFps()} FPS（${accelPlaying ? '加速预览' : '实时画面'}）`;
+    if (fpsValueEl) fpsValueEl.textContent = currentFps ? String(currentFps) : '--';
+  }
+}
 
 function resolveLocation() {
   return {
@@ -123,12 +144,12 @@ function resolveLocation() {
   };
 }
 
-// 统一场景时间源：开启「随时间变化」取当前时刻；关闭后取「特效时间」对应的时刻（无效回退 13:30）。
+// 统一场景时间源：始终跟随系统真实时间连续流逝；调试面板开启时由连续场景时钟驱动
+// （实时 / 加速只改变流速，切换不回跳），URL ?date=YYYY-MM-DD 可固定预览日期。
 // 白天太阳与夜间月亮星空共用这一时间源与真实日月星历
 function getSceneDate() {
-  if (!state.daylight) {
-    const minutes = parseClockMinutes(state.effectTime) ?? SUNNY_DEFAULT_CLOCK_MINUTES;
-    return makeClockDate(minutes, forcedDate ?? new Date());
+  if (sceneClockMs !== null) {
+    return new Date(sceneClockMs);
   }
   const now = new Date();
   if (forcedDate) {
@@ -149,50 +170,52 @@ function getCanvasAspect() {
   return 16 / 9;
 }
 
-function resolveSunVisibility(intensity) {
-  const t = (clamp(intensity, INTENSITY_MIN, INTENSITY_MAX) - INTENSITY_MIN) / (INTENSITY_MAX - INTENSITY_MIN);
-  const step = Math.round(SUN_VIS_MIN_STEP + (SUN_VIS_MAX_STEP - SUN_VIS_MIN_STEP) * t);
-  return step / SUN_VIS_MAX_STEP;
-}
-
 // 把当前天空状态与设置同步到渲染器
-function applyRendererState() {
+function applyRendererState(sceneDate = null) {
   if (!renderer || !skyState) return;
   const s = skyState;
-  const date = getSceneDate();
+  const date = sceneDate || getSceneDate();
   const seasonKey = state.season === 'auto' ? resolveAutoSeason(date) : state.season;
   renderer.setSeason(SEASON_INDEX[seasonKey] ?? 0);
 
-  // 与主项目一致：面板亮度按场景日光系数衰减（夜间为 0，由月亮星空接管）
-  const appliedBrightness = state.enabled ? state.brightness * s.daylight.factor : 0;
-  renderer.setBrightness(appliedBrightness);
-
-  // 实时物理天空始终铺在画布底层；关闭「开启晴天效果」时停用，露出静态底图
-  renderer.setSky(
-    state.enabled ? { enabled: true, sunAlt: s.sun.apparentAlt, sunAzOff: s.sun.azOffset } : { enabled: false }
-  );
+  // 亮度按场景日光系数衰减（夜间为 0，由月亮星空接管）
+  renderer.setBrightness(s.daylight.factor * 100);
+  // 实时物理天空始终铺在画布底层
+  renderer.setSky({ enabled: true, sunAlt: s.sun.apparentAlt, sunAzOff: s.sun.azOffset });
 
   // 天体投影地平线对齐前景剪影最高山脊，画布上方的 #foreground 剪影层遮挡落到山体 / 湖面后的天体；
   // 前景亮度随日光系数平滑变化（夜间自动压暗，与实时夜空协调）
   renderer.setHorizonRemap(FOREGROUND_HORIZON_Y, FOREGROUND_SKY_SCALE);
-  document.body.classList.toggle('sky-live', state.enabled);
-  document.documentElement.style.setProperty('--sky-daylight', s.daylight.factor.toFixed(3));
+  // 只在值变化时写 DOM，避免无谓的样式重算
+  const daylightText = s.daylight.factor.toFixed(3);
+  if (daylightText !== lastDaylightVar) {
+    document.documentElement.style.setProperty('--sky-daylight', daylightText);
+    lastDaylightVar = daylightText;
+  }
 
   // 太阳圆盘 / 眩光可见度：夜间随日光系数衰减为 0，由月亮星空接管；日夜切换做 800ms 平滑淡入淡出
-  const sunVisibility = state.enabled && appliedBrightness > 0.001 ? resolveSunVisibility(state.intensity) : 0;
-  renderer.setSunVisibility(sunVisibility);
+  renderer.setSunVisibility(s.daylight.factor > 0.001 ? SUN_VISIBILITY : 0);
 }
 
-function refreshSkyState() {
+// sceneTime 传 Date / 毫秒时间戳时更新连续场景时钟（每帧调用）；传 null 退出连续时刻；省略则沿用当前时刻
+function refreshSkyState(sceneTime) {
+  if (sceneTime !== undefined) {
+    sceneClockMs = sceneTime === null
+      ? null
+      : sceneTime instanceof Date
+        ? sceneTime.getTime()
+        : Number(sceneTime);
+  }
   currentLocation = resolveLocation();
-  skyState = getSkyState(getSceneDate(), currentLocation.latitude, currentLocation.longitude, getCanvasAspect());
+  const date = getSceneDate();
+  skyState = getSkyState(date, currentLocation.latitude, currentLocation.longitude, getCanvasAspect());
   lastRefreshTime = performance.now();
-  applyRendererState();
+  applyRendererState(date);
 }
 
 // 月亮 + 星点帧参数：月亮高于地平线即可见，白天按太阳高度与低空消光变淡，星点只在夜间淡入
 function getNightParams() {
-  if (!state.enabled || !skyState) return null;
+  if (!skyState) return null;
   const s = skyState;
   const horizonFade = clamp((s.moon.apparentAlt + 1.5) / 3.5, 0, 1);
   const moonLight = s.moon.aboveHorizon ? s.moon.visibility * horizonFade : 0;
@@ -214,15 +237,13 @@ function getNightParams() {
 function drawFrame(now) {
   if (destroyed) return;
   rafId = requestAnimationFrame(drawFrame);
-  // WE 环境按 WE 上报的 FPS 上限限帧：用累加目标时刻对齐刷新节拍（平均帧率准确，且不会因固定阈值在非整数倍刷新率下偏慢）；
-  // 浏览器环境不额外限帧，跟随显示器刷新率（rAF 本身按 vsync 触发）
-  if (weDetected) {
-    const interval = 1000 / weFps;
-    if (!nextPacedAt || now > nextPacedAt + interval * 4) nextPacedAt = now;
-    if (now + 1 < nextPacedAt) return;
-    nextPacedAt += interval;
-    if (nextPacedAt < now) nextPacedAt = now + interval;
-  }
+  // 按目标 FPS 限帧：用累加目标时刻对齐刷新节拍，平均帧率准确，
+  // 且不会因固定阈值在非整数倍刷新率下偏慢（例如 160Hz 屏上限 30fps）
+  const interval = 1000 / getTargetFps();
+  if (!nextPacedAt || now > nextPacedAt + interval * 4) nextPacedAt = now;
+  if (now + 1 < nextPacedAt) return;
+  nextPacedAt += interval;
+  if (nextPacedAt < now) nextPacedAt = now + interval;
   if (!skyState) {
     refreshSkyState();
   }
@@ -230,6 +251,7 @@ function drawFrame(now) {
     const dt = lastDrawTime ? Math.min(0.2, Math.max(0, (now - lastDrawTime) / 1000)) : 0;
     lastDrawTime = now;
     renderer.render(dt, getNightParams());
+    recordFpsFrame(now);
   }
 }
 
@@ -268,21 +290,29 @@ function init() {
 // 若一段时间内从未收到回调，则视为非 WE 环境（普通浏览器预览），默认显示调试悬浮窗。
 let weDetected = false;
 let weFps = WE_DEFAULT_FPS;
+let accelPlaying = false;
+
+function getTargetFps() {
+  return weDetected ? weFps : accelPlaying ? BROWSER_ACCEL_FPS : BROWSER_REALTIME_FPS;
+}
 const WE_DETECT_TIMEOUT_MS = 800;
 window.wallpaperPropertyListener = {
   // WE 通过通用属性上报「性能 → FPS」设置（网页壁纸不会由 WE 自动限帧，需要自己按该值节流）
   applyGeneralProperties(properties) {
     weDetected = true;
+    syncFpsBadge();
     if (properties && properties.fps !== undefined && properties.fps !== null) {
       const v = Number(properties.fps);
       if (Number.isFinite(v) && v > 0) {
         weFps = clamp(Math.round(v), WE_FPS_MIN, WE_FPS_MAX);
         nextPacedAt = 0;
+        syncFpsBadge();
       }
     }
   },
   applyUserProperties(properties) {
     weDetected = true;
+    syncFpsBadge();
     if (!properties) {
       return;
     }
@@ -350,7 +380,6 @@ function getDebugReadout() {
   const pad = (n) => String(n).padStart(2, '0');
   return {
     clock: `${pad(date.getHours())}:${pad(date.getMinutes())}`,
-    dateText: formatDateOnly(date),
     seasonKey: state.season === 'auto' ? resolveAutoSeason(date) : state.season,
     sunAlt: s.sun.apparentAlt,
     sunAz: s.sun.az,
@@ -358,6 +387,7 @@ function getDebugReadout() {
     moonIllum: s.moon.illumination,
     dayFactor: s.daylight.factor,
     stars: s.night.skyStars,
+    fps: currentFps,
   };
 }
 
@@ -421,6 +451,7 @@ function destroyDebugUI() {
 
 // 按 state.debug 增删右下角设置按钮与调试面板；autoOpen 仅在初始加载时使用
 function syncDebugUI({ autoOpen = false } = {}) {
+  syncFpsBadge();
   if (!state.debug) {
     destroyDebugUI();
     return;
@@ -452,6 +483,11 @@ function syncDebugUI({ autoOpen = false } = {}) {
       },
       initialDate: forcedDate ? formatDateOnly(forcedDate) : '',
       getReadout: getDebugReadout,
+      onFlowStateChange(fast) {
+        accelPlaying = fast;
+        nextPacedAt = 0;
+        syncFpsBadge();
+      },
     });
     if (autoOpen) debugPanel.open();
   }
