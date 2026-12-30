@@ -79,10 +79,33 @@ body.sky-live #foreground {
 
 .debug-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 6px 12px;
   padding-bottom: 8px;
   border-bottom: 1px solid rgba(160, 180, 210, 0.16);
+}
+
+/* 时间预览控制组：播放 / 速度 / 此刻 */
+.debug-transport {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+}
+
+.debug-transport .debug-seg-group {
+  gap: 3px;
+}
+
+/* 非加速状态下倍率按钮整组置灰禁用 */
+.debug-seg-group.is-disabled {
+  pointer-events: none;
+}
+
+.debug-seg-group.is-disabled .dbg-seg {
+  opacity: 0.38;
+  cursor: default;
 }
 
 .debug-title {

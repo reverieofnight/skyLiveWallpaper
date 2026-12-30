@@ -22,9 +22,12 @@ export const SKY_VIEW_ASPECT = 16 / 9; // 未提供画布宽高比时的默认�
 export const SKY_VIEW_SCALE = 0.8;
 
 // 前景剪影层 bg-hills-fore.svg（远山 / 湖面 / 松林）的最高山脊约在自画布底部 40.5% 高度处。
-// 天体投影的地平线（alt = 0°）对齐到这一高度：屏幕 y' = FOREGROUND_HORIZON_Y + (1 - FOREGROUND_HORIZON_Y) * y，
-// 让整个 0°~90° 天穹落在前景剪影上方；落到山体 / 湖面后的太阳、月亮与星点由画布上方的 #foreground 层真实遮挡。
+// 天体投影的地平线（alt = 0°）对齐到这一高度，并按统一比例 S 缩放（x、y 同一比例，保持球极投影保角、日月星为圆形不变形）：
+// 屏幕坐标 (x', y') = (0.5 + S·(x - 0.5), FOREGROUND_HORIZON_Y + S·y)。
+// S 取 0.70：画面顶部对应中心高度角约 80°（覆盖夏至正午 78.4° 的太阳并留出余量），水平视场约 ±103°；
+// 落到山体 / 湖面后的太阳、月亮与星点由画布上方的 #foreground 层真实遮挡。
 export const FOREGROUND_HORIZON_Y = 0.405;
+export const FOREGROUND_SKY_SCALE = 0.7;
 
 // 默认相机朝向：北半球面朝正南（180°，太阳中天在正前方），南半球面朝正北（0°）
 export function getDefaultSkyYaw(latitude) {

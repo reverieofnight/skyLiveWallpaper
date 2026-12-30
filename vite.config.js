@@ -2,7 +2,7 @@ import { defineConfig } from 'vite';
 
 // 默认构建直接输出到 Wallpaper Engine 的 myprojects 目录，方便在 WE 中重新加载查看；
 // `vite build --mode web`（npm run build:web）输出到 dist/，供双击打开或 GitHub Pages 部署。
-const WE_OUT_DIR = 'D:/SteamLibrary/steamapps/common/wallpaper_engine/projects/myprojects/simpleSunnySky/';
+const WE_OUT_DIR = 'D:/SteamLibrary/steamapps/common/wallpaper_engine/projects/myprojects/skyLiveWallpaper/';
 
 // 构建后把 JS / CSS / 图片全部内联进单个 index.html：
 // 避免 file:// 下 ES module 与带 crossorigin 样式表被 CORS 拦截，产物双击即可运行，也便于静态托管。

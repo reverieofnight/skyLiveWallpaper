@@ -180,8 +180,8 @@ float vnoise( vec2 p ) {
 void main() {
   float aspect = u_res.x / max( u_res.y, 1.0 );
   // 反算当前像素对应的天穹方向（与 skyView.js 的球极投影互为逆变换）
-  // 先按 u_yBase / u_yScale 还原到 canonical 画布坐标，使地平线（v=0）落在前景剪影最高山脊处
-  float u = ( ( v_uv.x - 0.5 ) * aspect ) / VIEW_SCALE;
+  // 先按 u_yBase / u_yScale 还原到 canonical 画布坐标：x、y 使用同一缩放（保角），地平线（v=0）落在前景剪影最高山脊处
+  float u = ( ( ( v_uv.x - 0.5 ) / u_yScale ) * aspect ) / VIEW_SCALE;
   float v = ( ( v_uv.y - u_yBase ) / u_yScale ) / VIEW_SCALE;
   float r2 = u * u + v * v;
   float inv = 1.0 / ( 1.0 + r2 );
@@ -269,6 +269,8 @@ void main() {
   float mu = sqrt( mu2 );
   vec3 sundisc = smoothstep( 0.0, 0.28, mu2 ) * ( vec3( 0.561, 0.479, 0.3568 ) + vec3( 0.6585, 0.7815, 0.9648 ) * mu )
     * smoothstep( -0.002, 0.002, direction.y );
+  // 只保留太阳所在一侧的方向：球极投影对跖点（-sunDir）在切平面上的投影同样是 0，不加这层会画出第二个太阳
+  sundisc *= smoothstep( 0.0, 0.5, cosAng );
   vec3 sundiscColor = ( 760.0 * sundisc ) * min( vSunE * Fex, 80.0 ) * u_sunVis * mix( 0.35, 1.35, clamp( u_bright, 0.0, 2.0 ) );
 
   vec3 skyInscatter = Lin * 0.04 + vec3( 0.0, 0.0003, 0.00075 );

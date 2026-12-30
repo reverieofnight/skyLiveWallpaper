@@ -2,3 +2,17 @@ node_modules/
 dist/
 .DS_Store
 *.log
+
+# AI Agent / 辅助工具产生的隐藏目录与临时产物
+.workbuddy/
+.trae/
+.trae-html-share-packages/
+.trae-cn/
+.claude/
+.cursor/
+.windsurf/
+.continue/
+.codex/
+.gemini/
+.aider*
+.screenshots/

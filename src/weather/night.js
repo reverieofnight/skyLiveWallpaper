@@ -82,7 +82,7 @@ void main() {
   vec3 col = vec3(0.0);
 
   // ---- 月亮：圆盘（真实月面贴图做球面映射 + 真实月相照明）+ 双层月晕 ----
-  vec2 mpos = vec2(u_moon.x * aspect, u_yBase + u_yScale * u_moon.y);
+  vec2 mpos = vec2((0.5 + u_yScale * (u_moon.x - 0.5)) * aspect, u_yBase + u_yScale * u_moon.y);
   vec2 p = vec2(uv.x * aspect, uv.y);
   float R = MOON_RADIUS;
   vec2 dq = (p - mpos) / R;
@@ -191,6 +191,8 @@ void main() {
   float aspect = u_res.x / max(u_res.y, 1.0);
   float sx = 0.5 + 0.8 * (right / safeDenom) / aspect;
   float sy = 0.8 * (up / safeDenom);
+  // 与天空一致的前景地平线重映射：x 绕 0.5 缩放、y 抬到前景山脊并同比例缩放（保角）
+  sx = 0.5 + u_yScale * (sx - 0.5);
   sy = u_yBase + u_yScale * sy;
   float visible = step(0.02, denom) * step(0.0, up)
     * step(0.0, sx) * step(sx, 1.0) * step(0.0, sy) * step(sy, 1.0);
@@ -242,7 +244,7 @@ void main() {
   // 月面圆盘遮挡：月亮整体用半透明叠加绘制，暗面接近透明，需要单独把圆盘内的星点剔除
   if (u_moonLight > 0.001) {
     float aspect = u_res.x / u_res.y;
-    vec2 mpos = vec2(u_moon.x * aspect, u_yBase + u_yScale * u_moon.y);
+    vec2 mpos = vec2((0.5 + u_yScale * (u_moon.x - 0.5)) * aspect, u_yBase + u_yScale * u_moon.y);
     vec2 sp = vec2(gl_FragCoord.x / u_res.y, gl_FragCoord.y / u_res.y);
     if (length(sp - mpos) < MOON_RADIUS * 1.01) discard;
   }

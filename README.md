@@ -17,7 +17,7 @@
 - **真实月相与 519 颗亮星**：月面使用 NASA SVS CGI Moon Kit 贴图，按真实月相、亮面朝向与潮汐锁定天平动渲染；星点按恒星时绕天极旋转（约 15°/小时），颜色由 B-V 色指数换算、亮度按星等分布。月亮高于地平线即可出现，因此白天也会出现「日月同天」。
 - **简约前景剪影**：由远 / 中 / 近景山、山间薄雾、湖面与水面反光、水岸松林剪影与倒影组成的扁平插画前景，始终覆盖在天空画布之上；天体投影的地平线对齐山脊最高点（自画布底部约 40.5% 高度），太阳与月亮会真实地从山后升起 / 落下，星点落到剪影以下即被遮挡；前景亮度随日光系数平滑变化，夜间自动压暗（约 55%）与实时夜空协调。
 - **昼夜与四季**：开启「随时间变化」跟随系统时间实时计算天色与日月位置；关闭后由「特效时间」固定场景时刻。季节影响大气浑浊度 / 瑞利 / Mie / 云量 / 云相位与晨昏配色。
-- **省电与健壮性**：30fps 限帧；等待 `webglcontextlost` / `webglcontextrestored` 自动重建；关闭「开启晴天效果」或 WebGL 不可用时保留静态远山底图。
+- **帧率与健壮性**：Wallpaper Engine 中按 WE「性能 → FPS」设置限帧（未收到设置时用 30），浏览器等非 WE 环境不额外限帧、跟随显示器刷新率；等待 `webglcontextlost` / `webglcontextrestored` 自动重建；关闭「开启晴天效果」或 WebGL 不可用时保留静态远山底图。
 
 ## 设置项
 
@@ -55,10 +55,10 @@ npm run build:web   # 生成单文件 dist/index.html（浏览器直接打开 / 
 构建输出路径写在 [vite.config.js](vite.config.js)：
 
 ```js
-outDir: 'D:/SteamLibrary/steamapps/common/wallpaper_engine/projects/myprojects/simpleSunnySky/'
+outDir: 'D:/SteamLibrary/steamapps/common/wallpaper_engine/projects/myprojects/skyLiveWallpaper/'
 ```
 
-如果你的 Wallpaper Engine 库不在该位置，把 `outDir` 改成自己的 `.../wallpaper_engine/projects/myprojects/simpleSunnySky/` 后重新 `npm run build` 即可。构建会清空并覆盖该输出目录，并把 `public/project.json` 与 `public/preview.jpg` 一并复制过去；在 Wallpaper Engine 中重新加载项目即可。
+如果你的 Wallpaper Engine 库不在该位置，把 `outDir` 改成自己的 `.../wallpaper_engine/projects/myprojects/skyLiveWallpaper/` 后重新 `npm run build` 即可。构建会清空并覆盖该输出目录，并把 `public/project.json` 与 `public/preview.jpg` 一并复制过去；在 Wallpaper Engine 中重新加载项目即可。
 
 ### 开发 / 调试用 URL 参数
 
@@ -89,13 +89,19 @@ http://localhost:5173/?daylight=0&effectTime=07:05&date=2026-12-30&season=winter
 
 面板可直接拖动全部设置项（开关、亮度、强度、季节、特效时间与快捷时段、日期、经纬度），实时重算并显示当前太阳高度 / 方位、月亮高度 / 照面率、日光系数与星空可见度，等价于在 Wallpaper Engine 面板里调参，便于快速预览效果与截图。
 
+时间预览：面板头部有「实时 / 加速」两种时间模式——「实时」跟随系统真实时间走时（等同开启「随时间变化」）；「加速」按 24 小时循环快速推进场景时间（1× 速度 30 秒走完一天，2× / 4× 依次更快，到 24:00 回绕，期间自动关闭「随时间变化」）。拖动特效时间滑块或点快捷时段会停止加速、锁定为固定时刻；「此刻」一键跳回今天当前时刻并恢复实时走时。「晴天效果」是总开关：关闭后停用实时天空与前景剪影，只显示静态远山底图，用于对比。
+
+节气跳转：点击「春 / 夏 / 秋 / 冬」会把日期跳到当年对应节气（二分二至：春分 / 夏至 / 秋分 / 冬至）当天，时分秒保持当前场景不变；节气日期由太阳视黄经（0° / 90° / 180° / 270°）实时求解，随年份自动变化。「自动」只切回按月份判定季节，不改日期。
+
+「日期」输入框始终显示当前选择的具体日期，默认值为当前日期；面板读数只显示场景日期与季节，不再附带时间（时间由「特效时间」与播放控件控制）。
+
 ## 技术细节
 
 - **渲染管线**（[src/weatherRenderer.js](src/weatherRenderer.js)）：单块全屏 `<canvas>` + 预乘 alpha 混合（`ONE, ONE_MINUS_SRC_ALPHA`），每帧顺序：
   1. `skyBackdrop.js` 绘制不透明实时物理天空（含太阳圆盘与云层）；
   2. `night.js` 叠加月亮与真实亮星（不清屏，可与白天太阳同帧出现）；
   3. 画布上方的 `#foreground` 前景剪影层（`bg-hills-fore.svg`）遮挡地平线以下的天体。
-- **前景地平线对齐**：`skyView.js` 导出 `FOREGROUND_HORIZON_Y = 0.405`（山脊剪影最高点，自画布底部计）。天空着色器的逆投影反算、太阳 / 月亮屏幕位置与星空顶点投影统一使用同一组屏幕 y 重映射 `screenY = yBase + yScale · canonicalY`，使 `alt = 0°` 落在山脊上、0°~90° 天穹完整位于剪影之上；关闭「开启晴天效果」时画布清为透明并停用天空绘制，露出静态底图 `bg-hills.svg`。
+- **前景地平线对齐**：`skyView.js` 导出 `FOREGROUND_HORIZON_Y = 0.405`（山脊剪影最高点，自画布底部计）与 `FOREGROUND_SKY_SCALE = 0.7`。天空着色器的逆投影反算、月亮屏幕位置与星空顶点投影统一使用同一组**保角**重映射：`x' = 0.5 + S·(x − 0.5)`、`y' = FOREGROUND_HORIZON_Y + S·y`（x、y 同比例缩放，太阳 / 月亮 / 星座保持圆形与形状不拉伸），使 `alt = 0°` 落在山脊上、天穹完整位于剪影之上；太阳圆盘额外乘以朝向观察者一侧的掩码，避免球极投影的对跖方向被误判成第二个太阳。关闭「开启晴天效果」时画布清为透明并停用天空绘制，露出静态底图 `bg-hills.svg`。
 - **天文与时间**：`ephemeris.js`（星历）→ `skyView.js`（固定视角球极投影）→ `daylight.js`（日光系数、色温、夜色、月相与可见度）→ `main.js`（每 30 秒刷新、窗口尺寸变化 / 可见性恢复时立即重算）。
 - **着色器**：`skyBackdrop.js` 内的 GLSL 包含 Preetham 模型、烘焙梯度噪声云、ACES 与自动曝光；月亮与星空在 `night.js` 中。
 - **资源**：月面贴图 `src/weather/assets/moon_map_256.jpg`（256×128，NASA SVS CGI Moon Kit）；完整静态远山底图 `src/assets/bg-hills.svg`（关闭效果 / WebGL 降级）；前景剪影层 `src/assets/bg-hills-fore.svg`（画布之上，遮挡天体）。

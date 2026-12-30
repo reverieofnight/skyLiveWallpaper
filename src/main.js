@@ -11,7 +11,8 @@ import {
   DEFAULT_LONGITUDE,
 } from './weather/daylight.js';
 import { SEASON_INDEX, resolveAutoSeason } from './weather/season.js';
-import { FOREGROUND_HORIZON_Y } from './weather/skyView.js';
+import { FOREGROUND_HORIZON_Y, FOREGROUND_SKY_SCALE } from './weather/skyView.js';
+import { getSunEquatorial } from './weather/ephemeris.js';
 import { createDebugButton, createDebugPanel, isDevDebugDefault } from './debugPanel.js';
 
 // 与 Wallpaper Engine project.json 对应的属性默认值
@@ -34,7 +35,11 @@ const BRIGHTNESS_MIN = 20;
 const BRIGHTNESS_MAX = 200;
 const INTENSITY_MIN = 10;
 const INTENSITY_MAX = 300;
-const FPS_LIMIT = 30;
+// 帧率策略：WE 环境按 WE「性能 → FPS」上报值限帧（未收到时用官方建议的 30）；
+// 浏览器等非 WE 环境不额外限帧，跟随显示器刷新率（rAF 本身按 vsync 触发）
+const WE_DEFAULT_FPS = 30;
+const WE_FPS_MIN = 2;
+const WE_FPS_MAX = 240;
 const SKY_REFRESH_MS = 30 * 1000;
 
 function clamp(value, min, max) {
@@ -107,7 +112,7 @@ let skyState = null;
 let currentLocation = { latitude: DEFAULT_LATITUDE, longitude: DEFAULT_LONGITUDE };
 let rafId = 0;
 let lastDrawTime = 0;
-let lastPacedDraw = 0;
+let nextPacedAt = 0;
 let lastRefreshTime = 0;
 let destroyed = false;
 
@@ -169,7 +174,7 @@ function applyRendererState() {
 
   // 天体投影地平线对齐前景剪影最高山脊，画布上方的 #foreground 剪影层遮挡落到山体 / 湖面后的天体；
   // 前景亮度随日光系数平滑变化（夜间自动压暗，与实时夜空协调）
-  renderer.setHorizonRemap(FOREGROUND_HORIZON_Y, 1 - FOREGROUND_HORIZON_Y);
+  renderer.setHorizonRemap(FOREGROUND_HORIZON_Y, FOREGROUND_SKY_SCALE);
   document.body.classList.toggle('sky-live', state.enabled);
   document.documentElement.style.setProperty('--sky-daylight', s.daylight.factor.toFixed(3));
 
@@ -209,9 +214,14 @@ function getNightParams() {
 function drawFrame(now) {
   if (destroyed) return;
   rafId = requestAnimationFrame(drawFrame);
-  // 晴天光效与云层变化缓慢，限制到 30 帧省电
-  if (lastPacedDraw && now - lastPacedDraw < 1000 / FPS_LIMIT - 4) {
-    return;
+  // WE 环境按 WE 上报的 FPS 上限限帧：用累加目标时刻对齐刷新节拍（平均帧率准确，且不会因固定阈值在非整数倍刷新率下偏慢）；
+  // 浏览器环境不额外限帧，跟随显示器刷新率（rAF 本身按 vsync 触发）
+  if (weDetected) {
+    const interval = 1000 / weFps;
+    if (!nextPacedAt || now > nextPacedAt + interval * 4) nextPacedAt = now;
+    if (now + 1 < nextPacedAt) return;
+    nextPacedAt += interval;
+    if (nextPacedAt < now) nextPacedAt = now + interval;
   }
   if (!skyState) {
     refreshSkyState();
@@ -219,7 +229,6 @@ function drawFrame(now) {
   if (renderer) {
     const dt = lastDrawTime ? Math.min(0.2, Math.max(0, (now - lastDrawTime) / 1000)) : 0;
     lastDrawTime = now;
-    lastPacedDraw = now;
     renderer.render(dt, getNightParams());
   }
 }
@@ -258,10 +267,19 @@ function init() {
 // WE 启动后会很快回调 applyUserProperties，以此识别当前处于 WE 环境；
 // 若一段时间内从未收到回调，则视为非 WE 环境（普通浏览器预览），默认显示调试悬浮窗。
 let weDetected = false;
+let weFps = WE_DEFAULT_FPS;
 const WE_DETECT_TIMEOUT_MS = 800;
 window.wallpaperPropertyListener = {
-  applyGeneralProperties() {
+  // WE 通过通用属性上报「性能 → FPS」设置（网页壁纸不会由 WE 自动限帧，需要自己按该值节流）
+  applyGeneralProperties(properties) {
     weDetected = true;
+    if (properties && properties.fps !== undefined && properties.fps !== null) {
+      const v = Number(properties.fps);
+      if (Number.isFinite(v) && v > 0) {
+        weFps = clamp(Math.round(v), WE_FPS_MIN, WE_FPS_MAX);
+        nextPacedAt = 0;
+      }
+    }
   },
   applyUserProperties(properties) {
     weDetected = true;
@@ -346,6 +364,50 @@ function getDebugReadout() {
 let debugPanel = null;
 let debugButton = null;
 
+// ---------------------------------------------------------------------------
+// 四季节气日期：按太阳视黄经求二分二至（春分 0°、夏至 90°、秋分 180°、冬至 270°）的本地日期
+// 点击调试面板的季节按钮时跳到对应节气当天，时分秒保持当前场景不变
+// ---------------------------------------------------------------------------
+const SEASON_TERM_LONGITUDE = { spring: 0, summer: 90, autumn: 180, winter: 270 };
+const solarTermCache = new Map();
+
+function findSolarTermDate(year, targetLongitude) {
+  const cacheKey = `${year}|${targetLongitude}`;
+  if (solarTermCache.has(cacheKey)) return solarTermCache.get(cacheKey);
+  const sunLongitudeAt = (ms) => getSunEquatorial(ms / 86400000 + 2440587.5).lambda;
+  // 太阳黄经与目标节气的有符号差（-180~180°），黄经每天约增加 0.9856°
+  const diffAt = (ms) => ((sunLongitudeAt(ms) - targetLongitude + 540) % 360) - 180;
+  let prevT = Date.UTC(year, 0, 1);
+  let prev = diffAt(prevT);
+  let result = null;
+  for (let t = prevT + 86400000; t <= Date.UTC(year + 1, 0, 1); t += 86400000) {
+    const cur = diffAt(t);
+    if (prev <= 0 && cur > 0 && cur - prev < 10) {
+      let lo = prevT;
+      let hi = t;
+      for (let i = 0; i < 40; i++) {
+        const mid = (lo + hi) / 2;
+        if (diffAt(mid) <= 0) lo = mid;
+        else hi = mid;
+      }
+      const instant = new Date((lo + hi) / 2);
+      result = new Date(instant.getFullYear(), instant.getMonth(), instant.getDate());
+      break;
+    }
+    prevT = t;
+    prev = cur;
+  }
+  solarTermCache.set(cacheKey, result);
+  return result;
+}
+
+// 返回该季节在当前场景年份对应的节气日期（本地零点），用于把场景日期跳到节气当天
+function getSeasonTermDate(seasonKey) {
+  const longitude = SEASON_TERM_LONGITUDE[seasonKey];
+  if (longitude === undefined) return null;
+  return findSolarTermDate(getSceneDate().getFullYear(), longitude);
+}
+
 function destroyDebugUI() {
   if (debugPanel) {
     debugPanel.destroy();
@@ -380,6 +442,13 @@ function syncDebugUI({ autoOpen = false } = {}) {
       onDateChange(text) {
         forcedDate = parseDateOnly(text);
         refreshSkyState();
+      },
+      // 点击季节：把日期跳到该季节的节气当天（春分 / 夏至 / 秋分 / 冬至），时刻保持不变
+      onSeasonSelect(seasonKey) {
+        const target = getSeasonTermDate(seasonKey);
+        if (!target) return '';
+        forcedDate = target;
+        return formatDateOnly(target);
       },
       initialDate: forcedDate ? formatDateOnly(forcedDate) : '',
       getReadout: getDebugReadout,
