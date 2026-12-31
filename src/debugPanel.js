@@ -1,309 +1,282 @@
-// 调试面板：底部居中的调参悬浮窗 + 右下角「设置」按钮（Wallpaper Engine 面板开启「显示调试」后出现）
-// 样式参考主项目预览页底部 dock：深色玻璃底板、暖金激活态的分段按钮、紧凑滑块与实时读数。
-// 本地开发默认开启调试并自动展开，方便直接调参；生产构建仅在 WE 面板打开「显示调试」或 URL ?debug=1 时出现。
-// 面板与 WE 属性面板共用 main.js 的 state 与连续场景时钟，所有操作通过回调交给 main.js 统一处理。
+// 调试面板：实时天体调试台
+// 面板自带样式（模块内联的 <style>，不新增 CSS 文件），默认隐藏，由 setVisible 显隐。
+// 读数由外壳层通过 getInfo() 提供，控件改动统一通过 onControl(name, value) 上报，
+// 面板自身不保存业务状态。
 
-const SEASON_OPTIONS = [
-  ['auto', '自动', ''],
-  ['spring', '春', '春分'],
-  ['summer', '夏', '夏至'],
-  ['autumn', '秋', '秋分'],
-  ['winter', '冬', '冬至'],
+const STYLE_ID = 'sky-debug-style';
+
+// 滑块控件定义：范围与 public/project.json 里的滑块一致
+const CONTROLS = [
+  { name: 'viewYaw', label: '视窗方位角', min: 0, max: 360, step: 1, value: 180, unit: '°' },
+  { name: 'viewScale', label: '视窗视角', min: 0.5, max: 2, step: 0.01, value: 1.15, unit: '×' },
+  { name: 'cloudCoverage', label: '云量', min: 0, max: 1, step: 0.01, value: 0.45, unit: '' },
 ];
 
-const TIME_PRESETS = [
-  [360, '拂晓', '06:00 拂晓'],
-  [720, '正午', '12:00 正午'],
-  [1080, '傍晚', '18:00 傍晚'],
-  [1380, '深夜', '23:00 深夜'],
+// 预设按钮：白天 / 暮色 / 深夜
+const PRESETS = [
+  { value: 'day', label: '白天' },
+  { value: 'dusk', label: '暮色' },
+  { value: 'night', label: '深夜' },
 ];
 
-// 本地开发默认开启调试；显式 ?debug=0 / ?debug=1 优先
-export function isDevDebugDefault(query) {
-  return !query.has('debug') && import.meta.env.DEV;
+// 读数项：只读，刷新时只改文本节点，不重建 DOM
+const READOUTS = [
+  { key: 'time', label: '本地时间' },
+  { key: 'sun', label: '太阳' },
+  { key: 'moon', label: '月亮' },
+  { key: 'moonIllumination', label: '月相照面率' },
+  { key: 'exposure', label: '曝光量' },
+  { key: 'fps', label: 'FPS' },
+  { key: 'resolution', label: '渲染分辨率' },
+];
+
+const STYLE_TEXT = [
+  '.sky-debug {',
+  '  position: fixed;',
+  '  right: 14px;',
+  '  top: 14px;',
+  '  z-index: 9999;',
+  '  width: 268px;',
+  '  padding: 10px 12px 12px;',
+  '  box-sizing: border-box;',
+  '  background: rgba(9, 11, 16, 0.82);',
+  '  border: 1px solid rgba(255, 255, 255, 0.16);',
+  '  border-radius: 8px;',
+  '  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);',
+  '  color: #d6dde8;',
+  '  font: 12px/1.6 Consolas, "Cascadia Mono", "Courier New", monospace;',
+  '  user-select: none;',
+  '}',
+  '.sky-debug__head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }',
+  '.sky-debug__title { font-size: 12px; letter-spacing: 1px; color: #9fb3d1; }',
+  '.sky-debug__close { background: none; border: 0; padding: 0 2px; color: #7d8ba1; font: inherit; cursor: pointer; }',
+  '.sky-debug__close:hover { color: #e6ecf5; }',
+  '.sky-debug__readout { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; margin-bottom: 10px; }',
+  '.sky-debug__label { color: #78889f; }',
+  '.sky-debug__value { color: #e6ecf5; text-align: right; }',
+  '.sky-debug__control { margin-bottom: 8px; }',
+  '.sky-debug__control-head { display: flex; justify-content: space-between; }',
+  '.sky-debug__control-head b { color: #9fd0ff; font-weight: 600; }',
+  '.sky-debug input[type="range"] { width: 100%; margin: 2px 0 0; accent-color: #4f8fd6; }',
+  '.sky-debug__presets { display: flex; gap: 6px; margin-top: 10px; }',
+  '.sky-debug__presets button { flex: 1; padding: 4px 0; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 4px; color: #cdd7e6; font: inherit; cursor: pointer; }',
+  '.sky-debug__presets button:hover { background: rgba(255, 255, 255, 0.13); }',
+  '.sky-debug__hint { margin-top: 8px; color: #6b7a90; font-size: 11px; }',
+].join('\n');
+
+function ensureStyle() {
+  if (typeof document === 'undefined') return;
+  if (document.getElementById(STYLE_ID)) return;
+  const style = document.createElement('style');
+  style.id = STYLE_ID;
+  style.textContent = STYLE_TEXT;
+  const parent = document.head || document.documentElement;
+  if (parent) parent.appendChild(style);
 }
 
-function minutesToClock(minutes) {
-  const m = ((Math.round(minutes) % 1440) + 1440) % 1440;
-  const hh = String(Math.floor(m / 60)).padStart(2, '0');
-  const mm = String(m % 60).padStart(2, '0');
-  return `${hh}:${mm}`;
+function formatAngle(value) {
+  return Number.isFinite(value) ? value.toFixed(1) + '°' : '--';
 }
 
-function toNumber(value, fallback) {
-  const n = Number.parseFloat(String(value ?? '').trim());
-  return Number.isFinite(n) ? n : fallback;
+function formatExposure(value) {
+  if (!Number.isFinite(value)) return '--';
+  // 曝光在白天与深夜之间跨好几个数量级：小值给有效数字，大值取整
+  return value >= 1 ? value.toFixed(0) : value.toPrecision(3);
 }
 
-// 页面右下角的设置按钮：点击弹出 / 收起调试面板悬浮窗
-export function createDebugButton({ onClick }) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'debug-fab';
-  button.title = '调试设置';
-  button.setAttribute('aria-label', '调试设置');
-  button.innerHTML = `
-    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
-      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="3.2"/>
-      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-    </svg>
-  `;
-  button.addEventListener('click', onClick);
-  return button;
+// 输入框 / 文本域 / 下拉框 / 可编辑区域聚焦时不该触发快捷键
+function isTypingTarget(target) {
+  if (!target || !target.tagName) return false;
+  const tag = target.tagName.toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return target.isContentEditable === true;
 }
 
-export function createDebugPanel({
-  state,
-  normalize,
-  getSceneMs,
-  getReadout,
-  onFlowModeChange,
-  onPlaySpeedChange,
-  onFixedTime,
-  onDateChange,
-  onSeasonSelect,
-  onNow,
-  onReset,
-  onLocationChange,
-}) {
+export function createDebugPanel(options) {
+  const opts = options || {};
+  const getInfo = typeof opts.getInfo === 'function' ? opts.getInfo : null;
+  const onControl = typeof opts.onControl === 'function' ? opts.onControl : null;
+
+  ensureStyle();
+
   const root = document.createElement('div');
-  root.className = 'debug-panel';
-  root.innerHTML = `
-    <div class="debug-topbar">
-      <div class="debug-readout" data-role="readout"></div>
-      <button type="button" class="debug-reset" data-role="reset">恢复默认</button>
-      <button type="button" class="debug-close" data-role="close" aria-label="关闭调试面板" title="关闭">×</button>
-    </div>
-    <div class="debug-grid">
-      <div class="debug-field debug-field-span2">
-        <div class="debug-label"><span>时间流速</span></div>
-        <div class="debug-transport">
-          <div class="debug-seg-group" data-role="mode">
-            <button type="button" class="dbg-seg" data-mode="live" aria-pressed="false" title="实时：按 1× 真实流速推进当前场景时间（与加速切换不回跳）">实时</button>
-            <button type="button" class="dbg-seg" data-mode="accel" aria-pressed="false" title="加速：按所选倍速快速推进当前场景时间（1× 30 秒走完一天，与实时切换不回跳）">加速</button>
-          </div>
-          <div class="debug-seg-group" data-role="speeds">
-            <button type="button" class="dbg-seg" data-speed="1" title="1×：30 秒走完一天">1×</button>
-            <button type="button" class="dbg-seg" data-speed="2" title="2×：15 秒走完一天">2×</button>
-            <button type="button" class="dbg-seg" data-speed="4" title="4×：约 7.5 秒走完一天">4×</button>
-          </div>
-          <button type="button" class="dbg-seg" data-role="now" title="跳回当前真实日期与时刻，并恢复实时走时">此刻</button>
-        </div>
-      </div>
-      <div class="debug-field debug-field-span2">
-        <div class="debug-label"><span>特效时间</span><b data-value="effectTime"></b></div>
-        <input type="range" name="debug-time" aria-label="特效时间" data-key="time" min="0" max="1435" step="5" />
-        <div class="debug-chips">
-          ${TIME_PRESETS.map(([m, label, title]) => `<button type="button" data-preset="${m}" title="${title}">${label}</button>`).join('')}
-        </div>
-      </div>
-      <div class="debug-field">
-        <div class="debug-label"><span>季节</span></div>
-        <div class="debug-seg-group">
-          ${SEASON_OPTIONS.map(([value, label, term]) => {
-            const tip = term ? `点击跳到${term}当天（保持当前时分秒不变）` : '按当前月份自动判定季节（不改变日期）';
-            return `<button type="button" class="dbg-seg" data-season="${value}" aria-pressed="false" title="${tip}">${label}</button>`;
-          }).join('')}
-        </div>
-      </div>
-      <div class="debug-field">
-        <div class="debug-label"><span>日期</span></div>
-        <input type="date" name="debug-date" aria-label="日期" data-key="date" />
-      </div>
-      <div class="debug-field">
-        <div class="debug-label"><span>观测纬度</span><b data-value="latitude"></b></div>
-        <input type="range" name="debug-latitude" aria-label="观测纬度" data-key="latitude" min="-90" max="90" step="1" />
-      </div>
-      <div class="debug-field">
-        <div class="debug-label"><span>观测经度</span><b data-value="longitude"></b></div>
-        <input type="range" name="debug-longitude" aria-label="观测经度" data-key="longitude" min="-180" max="180" step="1" />
-      </div>
-    </div>
-  `;
+  root.className = 'sky-debug';
+  root.style.display = 'none';
 
-  const $ = (selector) => root.querySelector(selector);
-  const controls = {
-    time: $('[data-key="time"]'),
-    date: $('[data-key="date"]'),
-    latitude: $('[data-key="latitude"]'),
-    longitude: $('[data-key="longitude"]'),
-  };
-  const seasonButtons = Array.from(root.querySelectorAll('[data-season]'));
-  const speedGroup = $('[data-role="speeds"]');
-  const speedButtons = Array.from(root.querySelectorAll('[data-speed]'));
-  const liveButton = $('[data-mode="live"]');
-  const accelButton = $('[data-mode="accel"]');
-  const nowButton = $('[data-role="now"]');
-  const readoutEl = $('[data-role="readout"]');
-  const valueOf = (key) => root.querySelector(`[data-value="${key}"]`);
+  // 标题行
+  const head = document.createElement('div');
+  head.className = 'sky-debug__head';
+  const title = document.createElement('span');
+  title.className = 'sky-debug__title';
+  title.textContent = '实时天体调试台';
+  const closeButton = document.createElement('button');
+  closeButton.type = 'button';
+  closeButton.className = 'sky-debug__close';
+  closeButton.textContent = '×';
+  closeButton.title = '关闭面板（D）';
+  head.appendChild(title);
+  head.appendChild(closeButton);
 
-  function formatDateText(date) {
-    const pad = (n) => String(n).padStart(2, '0');
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  // 只读读数
+  const readout = document.createElement('div');
+  readout.className = 'sky-debug__readout';
+  const valueNodes = {};
+  for (const item of READOUTS) {
+    const label = document.createElement('span');
+    label.className = 'sky-debug__label';
+    label.textContent = item.label;
+    const value = document.createElement('span');
+    value.className = 'sky-debug__value';
+    value.textContent = '--';
+    readout.appendChild(label);
+    readout.appendChild(value);
+    valueNodes[item.key] = value;
   }
 
-  // 界面时间显示始终取自 main.js 的连续场景时钟（收起的时钟也在流逝）
-  function syncClockUI() {
-    const date = new Date(getSceneMs());
-    const dateText = formatDateText(date);
-    if (controls.date.value !== dateText) controls.date.value = dateText;
-    const minutes = date.getHours() * 60 + date.getMinutes();
-    if (controls.time.value !== String(minutes)) controls.time.value = String(minutes);
-    const clock = minutesToClock(minutes);
-    if (valueOf('effectTime').textContent !== clock) valueOf('effectTime').textContent = clock;
+  // 滑块控件
+  const controlBox = document.createElement('div');
+  const sliders = {};
+  const sliderLabels = {};
+  for (const control of CONTROLS) {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'sky-debug__control';
+    const headRow = document.createElement('div');
+    headRow.className = 'sky-debug__control-head';
+    const label = document.createElement('span');
+    label.textContent = control.label;
+    const number = document.createElement('b');
+    number.textContent = formatControlValue(control, control.value);
+    headRow.appendChild(label);
+    headRow.appendChild(number);
+    const input = document.createElement('input');
+    input.type = 'range';
+    input.min = String(control.min);
+    input.max = String(control.max);
+    input.step = String(control.step);
+    input.value = String(control.value);
+    input.setAttribute('aria-label', control.label);
+    wrapper.appendChild(headRow);
+    wrapper.appendChild(input);
+    controlBox.appendChild(wrapper);
+    sliders[control.name] = input;
+    sliderLabels[control.name] = number;
+    input.addEventListener('input', () => {
+      const value = Number(input.value);
+      number.textContent = formatControlValue(control, value);
+      if (onControl) onControl(control.name, value);
+    });
   }
 
-  // 倍率按钮仅在加速模式下可用，其余状态整组置灰禁用
-  function syncSpeedButtons() {
-    const accel = state.flowMode === 'accel';
-    speedGroup.classList.toggle('is-disabled', !accel);
-    for (const button of speedButtons) {
-      const active = accel && Number(button.dataset.speed) === state.playSpeed;
-      button.disabled = !accel;
-      button.classList.toggle('is-active', active);
-      button.setAttribute('aria-pressed', String(active));
+  // 预设按钮：白天 / 暮色 / 深夜
+  const presetBox = document.createElement('div');
+  presetBox.className = 'sky-debug__presets';
+  for (const preset of PRESETS) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = preset.label;
+    button.title = preset.label + '预设';
+    button.addEventListener('click', () => {
+      if (onControl) onControl('preset', preset.value);
+    });
+    presetBox.appendChild(button);
+  }
+
+  const hint = document.createElement('div');
+  hint.className = 'sky-debug__hint';
+  hint.textContent = 'D 显示/隐藏面板 · 1/2/3 切换白天/暮色/深夜';
+
+  root.appendChild(head);
+  root.appendChild(readout);
+  root.appendChild(controlBox);
+  root.appendChild(presetBox);
+  root.appendChild(hint);
+
+  let visible = false;
+
+  function setVisible(next) {
+    visible = next === true;
+    root.style.display = visible ? 'block' : 'none';
+  }
+
+  function isVisible() {
+    return visible;
+  }
+
+  // 只改文本节点，值没变就不写 DOM，避免频繁重排引起的闪烁
+  function setText(key, text) {
+    const node = valueNodes[key];
+    if (node && node.textContent !== text) node.textContent = text;
+  }
+
+  function update() {
+    if (!getInfo) return;
+    const info = getInfo();
+    if (!info) return;
+    setText('time', info.time ? String(info.time) : '--');
+    setText('sun', formatAngle(info.sunAlt) + ' / ' + formatAngle(info.sunAz));
+    setText('moon', formatAngle(info.moonAlt) + ' / ' + formatAngle(info.moonAz));
+    setText('moonIllumination', Number.isFinite(info.moonIllumination)
+      ? Math.round(info.moonIllumination * 100) + '%'
+      : '--');
+    setText('exposure', formatExposure(info.exposure));
+    setText('fps', Number.isFinite(info.fps) && info.fps > 0 ? String(Math.round(info.fps)) : '--');
+    setText('resolution', Number.isFinite(info.width) && Number.isFinite(info.height)
+      ? info.width + '×' + info.height
+      : '--');
+  }
+
+  // 外部（WE 属性、URL 参数）改值时同步滑块位置，不触发 onControl
+  function setValue(name, value) {
+    const control = CONTROLS.filter((item) => item.name === name)[0];
+    if (!control) return;
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) return;
+    const clamped = Math.min(control.max, Math.max(control.min, numeric));
+    sliders[control.name].value = String(clamped);
+    sliderLabels[control.name].textContent = formatControlValue(control, clamped);
+  }
+
+  // D 切换面板显隐；1/2/3 切换白天/暮色/深夜。
+  // 预设快捷键只在面板隐藏时生效（面板可见时优先让滑块与按钮操作）；
+  // 输入框 / 文本域聚焦时一律不触发，避免与文字输入冲突。
+  function onKeyDown(event) {
+    if (!event || event.defaultPrevented) return;
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if (isTypingTarget(event.target)) return;
+    const key = event.key;
+    if (key === 'd' || key === 'D') {
+      setVisible(!visible);
+      event.preventDefault();
+      return;
+    }
+    if (key === '1' || key === '2' || key === '3') {
+      if (visible) return;
+      const preset = PRESETS[Number(key) - 1];
+      if (!preset) return;
+      if (onControl) onControl('preset', preset.value);
+      event.preventDefault();
     }
   }
 
-  // 时间模式按钮：「实时」= 1× 流速，「加速」= 快进流速，两者都不亮即固定时刻
-  function syncModeButtons() {
-    const live = state.flowMode === 'live';
-    const accel = state.flowMode === 'accel';
-    liveButton.classList.toggle('is-active', live);
-    liveButton.setAttribute('aria-pressed', String(live));
-    accelButton.classList.toggle('is-active', accel);
-    accelButton.setAttribute('aria-pressed', String(accel));
-    syncSpeedButtons();
+  function formatControlValue(control, value) {
+    const digits = control.step < 1 ? 2 : 0;
+    return value.toFixed(digits) + control.unit;
   }
 
-  function syncFromState() {
-    syncModeButtons();
-    for (const button of seasonButtons) {
-      const active = button.dataset.season === state.season;
-      button.classList.toggle('is-active', active);
-      button.setAttribute('aria-pressed', String(active));
-    }
-    controls.latitude.value = String(Math.round(toNumber(state.latitude, 35)));
-    controls.longitude.value = String(Math.round(toNumber(state.longitude, 120)));
-    valueOf('latitude').textContent = `${Math.round(toNumber(state.latitude, 35))}°`;
-    valueOf('longitude').textContent = `${Math.round(toNumber(state.longitude, 120))}°`;
-    syncClockUI();
-  }
+  closeButton.addEventListener('click', () => setVisible(false));
+  document.addEventListener('keydown', onKeyDown);
 
-  liveButton.addEventListener('click', () => {
-    onFlowModeChange('live');
-    syncFromState();
-  });
-  accelButton.addEventListener('click', () => {
-    onFlowModeChange('accel');
-    syncFromState();
-  });
-  for (const button of speedButtons) {
-    button.addEventListener('click', () => {
-      onPlaySpeedChange(Number(button.dataset.speed));
-      syncFromState();
-    });
-  }
-  nowButton.addEventListener('click', () => {
-    onNow();
-    syncFromState();
-  });
-  for (const button of seasonButtons) {
-    button.addEventListener('click', () => {
-      onSeasonSelect(button.dataset.season);
-      syncFromState();
-    });
-  }
-  controls.time.addEventListener('input', () => {
-    onFixedTime(Number(controls.time.value));
-    syncFromState();
-  });
-  for (const button of root.querySelectorAll('[data-preset]')) {
-    button.addEventListener('click', () => {
-      onFixedTime(Number(button.dataset.preset));
-      syncFromState();
-    });
-  }
-  controls.date.addEventListener('change', () => {
-    const fallback = formatDateText(new Date(getSceneMs()));
-    onDateChange(controls.date.value || fallback);
-    syncFromState();
-  });
-  controls.latitude.addEventListener('input', () => {
-    state.latitude = normalize('latitude', controls.latitude.value);
-    valueOf('latitude').textContent = `${state.latitude}°`;
-  });
-  controls.latitude.addEventListener('change', onLocationChange);
-  controls.longitude.addEventListener('input', () => {
-    state.longitude = normalize('longitude', controls.longitude.value);
-    valueOf('longitude').textContent = `${state.longitude}°`;
-  });
-  controls.longitude.addEventListener('change', onLocationChange);
-  $('[data-role="reset"]').addEventListener('click', () => {
-    onReset();
-    syncFromState();
-  });
-  $('[data-role="close"]').addEventListener('click', () => close());
-
-  let lastReadoutHtml = '';
-  function renderReadout() {
-    if (!getReadout) return;
-    const r = getReadout();
-    if (!r) return;
-    const seasonLabel = (SEASON_OPTIONS.find(([value]) => value === r.seasonKey) || ['', r.seasonKey])[1];
-    const parts = [
-      `场景 <b>${seasonLabel}</b>`,
-      `太阳 <b>${r.sunAlt.toFixed(1)}°</b> / ${r.sunAz.toFixed(0)}°`,
-      `月亮 <b>${r.moonAlt.toFixed(1)}°</b> / ${Math.round(r.moonIllum * 100)}%`,
-      `日光 <b>${r.dayFactor.toFixed(2)}</b> · 星空 <b>${r.stars.toFixed(2)}</b>`,
-      `FPS <b>${r.fps || '--'}</b>`,
-    ];
-    const html = parts.map((text) => `<span>${text}</span>`).join('');
-    if (html !== lastReadoutHtml) {
-      readoutEl.innerHTML = html;
-      lastReadoutHtml = html;
-    }
-  }
-
-  // 面板收起只收起 UI：场景时刻与流速保持连续，再次展开时界面从共享时钟恢复
-  function open() {
-    root.classList.add('open');
-    document.body.classList.add('debug-open');
-    syncFromState();
-    renderReadout();
-  }
-  function close() {
-    root.classList.remove('open');
-    document.body.classList.remove('debug-open');
-  }
-
-  // 面板展开时每 250ms 同步流逝中的时间显示与读数
-  const timer = window.setInterval(() => {
-    if (!root.classList.contains('open')) return;
-    syncClockUI();
-    renderReadout();
-  }, 250);
-
-  syncFromState();
-  document.body.appendChild(root);
+  const parent = document.body || document.documentElement;
+  if (parent) parent.appendChild(root);
 
   return {
     element: root,
-    open,
-    close,
-    toggle() {
-      if (root.classList.contains('open')) close();
-      else open();
-    },
-    isOpen() {
-      return root.classList.contains('open');
-    },
-    // WE 属性面板改动时同步界面（不改动已选择的流速与场景时刻）
-    sync: syncFromState,
+    update: update,
+    setVisible: setVisible,
+    isVisible: isVisible,
+    setValue: setValue,
     destroy() {
-      window.clearInterval(timer);
-      document.body.classList.remove('debug-open');
+      document.removeEventListener('keydown', onKeyDown);
       root.remove();
     },
   };

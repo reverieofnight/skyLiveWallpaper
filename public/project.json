@@ -1,16 +1,10 @@
 {
   "contentrating": "Everyone",
-  "description": "实时天文驱动的晴天天空动态壁纸：Preetham 物理大气天空、体积薄云、HDR 太阳、真实月相与 519 颗真实亮星在简约远山湖景剪影之后实时变化，按观测经纬度与真实日月星历呈现昼夜与四季。",
+  "description": "实时天体动态壁纸：以物理大气散射（Rayleigh / Mie / 臭氧）实时计算天色，叠加 HYG 星表 8920 颗真实恒星的点渲染、真实月相的日月盘、体积云与程序化地形水面，按观测经纬度与真实日月星历呈现昼夜变化。",
   "file": "index.html",
   "general": {
     "localization": {
       "en-us": {
-        "ui_season": "Season",
-        "ui_season_auto": "Auto",
-        "ui_season_spring": "Spring",
-        "ui_season_summer": "Summer",
-        "ui_season_autumn": "Autumn",
-        "ui_season_winter": "Winter",
         "ui_date": "Date (YYYY-MM-DD, blank = today)",
         "ui_effect_time": "Effect Time (HH:MM)",
         "ui_flow_mode": "Time Flow",
@@ -18,20 +12,18 @@
         "ui_flow_mode_accel": "Accelerated",
         "ui_flow_mode_fixed": "Fixed Time",
         "ui_play_speed": "Accel Speed",
-        "ui_play_speed_1": "1x (30s per day)",
+        "ui_play_speed_1": "1x",
         "ui_play_speed_2": "2x",
         "ui_play_speed_4": "4x",
         "ui_latitude": "Observer Latitude (-90~90)",
         "ui_longitude": "Observer Longitude (-180~180)",
-        "ui_debug": "Show Debug (Settings Button)"
+        "ui_cloud_coverage": "Cloud Coverage (0~1)",
+        "ui_cloud_altitude": "Cloud Altitude (km)",
+        "ui_view_yaw": "View Azimuth (deg)",
+        "ui_view_scale": "View Field Scale",
+        "ui_debug": "Show Debug Panel"
       },
       "zh-chs": {
-        "ui_season": "季节",
-        "ui_season_auto": "自动",
-        "ui_season_spring": "春",
-        "ui_season_summer": "夏",
-        "ui_season_autumn": "秋",
-        "ui_season_winter": "冬",
         "ui_date": "日期（YYYY-MM-DD，留空为今天）",
         "ui_effect_time": "特效时间（HH:MM）",
         "ui_flow_mode": "时间流速",
@@ -39,95 +31,146 @@
         "ui_flow_mode_accel": "加速",
         "ui_flow_mode_fixed": "固定时刻",
         "ui_play_speed": "加速倍率",
-        "ui_play_speed_1": "1×（30 秒一天）",
+        "ui_play_speed_1": "1×",
         "ui_play_speed_2": "2×",
         "ui_play_speed_4": "4×",
         "ui_latitude": "观测纬度（-90~90）",
         "ui_longitude": "观测经度（-180~180）",
-        "ui_debug": "显示调试"
+        "ui_cloud_coverage": "云量（0~1）",
+        "ui_cloud_altitude": "云层高度（km）",
+        "ui_view_yaw": "视窗方位角（度）",
+        "ui_view_scale": "视窗视角",
+        "ui_debug": "显示调试面板"
       }
+    }
+  },
+  "properties": {
+    "date": {
+      "index": 0,
+      "order": 100,
+      "text": "ui_date",
+      "type": "textinput",
+      "value": ""
     },
-    "properties": {
-      "season": {
-        "index": 0,
-        "options": [
-          { "label": "ui_season_auto", "value": "auto" },
-          { "label": "ui_season_spring", "value": "spring" },
-          { "label": "ui_season_summer", "value": "summer" },
-          { "label": "ui_season_autumn", "value": "autumn" },
-          { "label": "ui_season_winter", "value": "winter" }
-        ],
-        "order": 100,
-        "text": "ui_season",
-        "type": "combo",
-        "value": "auto"
-      },
-      "date": {
-        "index": 1,
-        "order": 101,
-        "text": "ui_date",
-        "type": "textinput",
-        "value": ""
-      },
-      "effectTime": {
-        "index": 2,
-        "order": 102,
-        "text": "ui_effect_time",
-        "type": "textinput",
-        "value": "13:30"
-      },
-      "flowMode": {
-        "index": 3,
-        "options": [
-          { "label": "ui_flow_mode_live", "value": "live" },
-          { "label": "ui_flow_mode_accel", "value": "accel" },
-          { "label": "ui_flow_mode_fixed", "value": "fixed" }
-        ],
-        "order": 103,
-        "text": "ui_flow_mode",
-        "type": "combo",
-        "value": "live"
-      },
-      "playSpeed": {
-        "index": 4,
-        "options": [
-          { "label": "ui_play_speed_1", "value": "1" },
-          { "label": "ui_play_speed_2", "value": "2" },
-          { "label": "ui_play_speed_4", "value": "4" }
-        ],
-        "order": 104,
-        "text": "ui_play_speed",
-        "type": "combo",
-        "value": "1"
-      },
-      "latitude": {
-        "index": 5,
-        "order": 105,
-        "text": "ui_latitude",
-        "type": "textinput",
-        "value": "35"
-      },
-      "longitude": {
-        "index": 6,
-        "order": 106,
-        "text": "ui_longitude",
-        "type": "textinput",
-        "value": "120"
-      },
-      "debug": {
-        "index": 7,
-        "order": 107,
-        "text": "ui_debug",
-        "type": "bool",
-        "value": false
-      }
+    "effectTime": {
+      "index": 1,
+      "order": 101,
+      "text": "ui_effect_time",
+      "type": "textinput",
+      "value": "13:30"
+    },
+    "flowMode": {
+      "index": 2,
+      "order": 102,
+      "options": [
+        {
+          "label": "ui_flow_mode_live",
+          "value": "live"
+        },
+        {
+          "label": "ui_flow_mode_accel",
+          "value": "accel"
+        },
+        {
+          "label": "ui_flow_mode_fixed",
+          "value": "fixed"
+        }
+      ],
+      "text": "ui_flow_mode",
+      "type": "combo",
+      "value": "live"
+    },
+    "playSpeed": {
+      "index": 3,
+      "order": 103,
+      "options": [
+        {
+          "label": "ui_play_speed_1",
+          "value": "1"
+        },
+        {
+          "label": "ui_play_speed_2",
+          "value": "2"
+        },
+        {
+          "label": "ui_play_speed_4",
+          "value": "4"
+        }
+      ],
+      "text": "ui_play_speed",
+      "type": "combo",
+      "value": "1"
+    },
+    "latitude": {
+      "index": 4,
+      "order": 104,
+      "text": "ui_latitude",
+      "type": "textinput",
+      "value": "35"
+    },
+    "longitude": {
+      "index": 5,
+      "order": 105,
+      "text": "ui_longitude",
+      "type": "textinput",
+      "value": "120"
+    },
+    "cloudCoverage": {
+      "index": 6,
+      "order": 106,
+      "text": "ui_cloud_coverage",
+      "type": "slider",
+      "value": 0.45,
+      "min": 0,
+      "max": 1,
+      "step": 0.01
+    },
+    "cloudAltitude": {
+      "index": 7,
+      "order": 107,
+      "text": "ui_cloud_altitude",
+      "type": "slider",
+      "value": 1.6,
+      "min": 0.8,
+      "max": 3,
+      "step": 0.05
+    },
+    "viewYaw": {
+      "index": 8,
+      "order": 108,
+      "text": "ui_view_yaw",
+      "type": "slider",
+      "value": 180,
+      "min": 0,
+      "max": 360,
+      "step": 1
+    },
+    "viewScale": {
+      "index": 9,
+      "order": 109,
+      "text": "ui_view_scale",
+      "type": "slider",
+      "value": 1.15,
+      "min": 0.5,
+      "max": 2,
+      "step": 0.01
+    },
+    "debug": {
+      "index": 10,
+      "order": 110,
+      "text": "ui_debug",
+      "type": "bool",
+      "value": false
     }
   },
   "preview": "preview.jpg",
   "ratingsex": "none",
   "ratingviolence": "none",
-  "tags": ["Relaxing", "Nature"],
-  "title": "天空动态壁纸",
+  "tags": [
+    "Relaxing",
+    "Nature"
+  ],
+  "title": "实时天体动态壁纸",
   "type": "Web",
   "version": 1
 }
