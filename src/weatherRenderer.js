@@ -1,9 +1,10 @@
 // 实时天空 WebGL 渲染器：
 //   · skyBackdrop.js：Preetham 物理天空 + 烘焙噪声云层 + HDR 太阳圆盘 + ACES 曝光（画布底层，不透明铺满）
 //   · night.js：真实月相月亮与 519 颗真实亮星（叠加在天空之上，可与白天太阳同帧出现，日月同天）
-// 画布上方的 #foreground 前景剪影层（bg-hills-fore.svg）负责遮挡落到山体 / 湖面后的太阳、月亮与星点。
+// 画布上方的 #foreground 内联 SVG 前景剪影层负责遮挡落到山体 / 湖面后的太阳、月亮与星点。
 import { createSkyBackdropLayer } from './weather/skyBackdrop.js';
 import { createNightLayer } from './weather/night.js';
+import { RIDGE_SAMPLES } from './weather/ridgeProfile.js';
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
@@ -76,6 +77,33 @@ export function createWeatherRenderer({ canvas, onContextRestored }) {
   // 屏幕 y 重映射：screenY = yBase + yScale * canonicalY，把天体地平线对齐前景剪影最高山脊
   let yBase = 0;
   let yScale = 1;
+
+  // 前景山脊高度曲线纹理（256×1，R 通道存自底归一化高度）：天空地平线辉光与日月星遮挡共用
+  const ridgeTex = gl.createTexture();
+  const ridgeData = new Uint8Array(RIDGE_SAMPLES * 4);
+  ridgeData.fill(Math.round(0.405 * 255));
+  for (let i = 0; i < RIDGE_SAMPLES; i++) ridgeData[i * 4 + 3] = 255;
+  if (ridgeTex) {
+    gl.bindTexture(gl.TEXTURE_2D, ridgeTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, RIDGE_SAMPLES, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, ridgeData);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  }
+
+  function setRidgeProfile(profile) {
+    if (!ridgeTex || !profile || profile.length !== RIDGE_SAMPLES) return;
+    for (let i = 0; i < RIDGE_SAMPLES; i++) {
+      const v = Math.round(Math.min(1, Math.max(0, profile[i])) * 255);
+      ridgeData[i * 4] = v;
+      ridgeData[i * 4 + 1] = v;
+      ridgeData[i * 4 + 2] = v;
+      ridgeData[i * 4 + 3] = 255;
+    }
+    gl.bindTexture(gl.TEXTURE_2D, ridgeTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, RIDGE_SAMPLES, 1, gl.RGBA, gl.UNSIGNED_BYTE, ridgeData);
+  }
 
   let skyEnabled = false;
   let skySunAlt = -90;
@@ -160,6 +188,7 @@ export function createWeatherRenderer({ canvas, onContextRestored }) {
       bright: brightness,
       yBase,
       yScale,
+      ridgeTex,
     });
   }
 
@@ -192,7 +221,7 @@ export function createWeatherRenderer({ canvas, onContextRestored }) {
     }
     if (nightParams && nightLayer) {
       nightLayer.setSize(width, height, 1);
-      nightLayer.render({ ...nightParams, yBase, yScale });
+      nightLayer.render({ ...nightParams, yBase, yScale, ridgeTex });
     }
   }
 
@@ -213,6 +242,9 @@ export function createWeatherRenderer({ canvas, onContextRestored }) {
       skyLayer.destroy(skipGlCleanup || gl.isContextLost());
       skyLayer = null;
     }
+    if (ridgeTex && !skipGlCleanup && !gl.isContextLost()) {
+      gl.deleteTexture(ridgeTex);
+    }
     canvas.removeEventListener('webglcontextlost', handleContextLost, false);
     canvas.removeEventListener('webglcontextrestored', handleContextRestored, false);
     if (!skipGlCleanup && !gl.isContextLost()) {
@@ -227,6 +259,7 @@ export function createWeatherRenderer({ canvas, onContextRestored }) {
     setBrightness,
     setSunVisibility,
     setHorizonRemap,
+    setRidgeProfile,
     setSky,
     render,
     clear,

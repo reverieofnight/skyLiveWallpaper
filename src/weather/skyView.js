@@ -21,13 +21,20 @@ export const SKY_VIEW_ASPECT = 16 / 9; // 未提供画布宽高比时的默认�
 // 同时 16:9 下沿地平线可看到前方约 ±96°，二分 / 冬至的日出日落都完整落在画面内）
 export const SKY_VIEW_SCALE = 0.8;
 
-// 前景剪影层 bg-hills-fore.svg（远山 / 湖面 / 松林）的最高山脊约在自画布底部 40.5% 高度处。
-// 天体投影的地平线（alt = 0°）对齐到这一高度，并按统一比例 S 缩放（x、y 同一比例，保持球极投影保角、日月星为圆形不变形）：
-// 屏幕坐标 (x', y') = (0.5 + S·(x - 0.5), FOREGROUND_HORIZON_Y + S·y)。
+// 前景剪影层（index.html 内联 SVG：远山 / 湖面 / 松林）在 16:9 下的最高山脊约在自画布底部 40.5% 高度处。
+// 天体投影的地平线（alt = 0°）对齐到山脊最高点，并按统一比例 S 缩放（x、y 同一比例，保持球极投影保角、日月星为圆形不变形）：
+// 屏幕坐标 (x', y') = (0.5 + S·(x - 0.5), yBase + S·y)。
+// 实际 yBase 由 ridgeProfile.js 按画布宽高比动态计算并对齐当前山脊最高点；
+// 起伏山脊的高度曲线以 256×1 纹理传给天空 / 日月星着色器，使地平线辉光与天体消失沿山脊轮廓而非水平直线。
 // S 取 0.70：画面顶部对应中心高度角约 80°（覆盖夏至正午 78.4° 的太阳并留出余量），水平视场约 ±103°；
 // 落到山体 / 湖面后的太阳、月亮与星点由画布上方的 #foreground 层真实遮挡。
 export const FOREGROUND_HORIZON_Y = 0.405;
 export const FOREGROUND_SKY_SCALE = 0.7;
+
+// 太阳视半径（弧度，约 0.533°）与日盘放大倍数：与天空着色器保持一致，
+// 用于把「日盘在画布上的半径」换算出来，供前景山脊遮挡判定使用
+export const SUN_ANGULAR_RADIUS = 0.009308389071322325;
+export const SUN_DISK_SCALE = 3.6;
 
 // 默认相机朝向：北半球面朝正南（180°，太阳中天在正前方），南半球面朝正北（0°）
 export function getDefaultSkyYaw(latitude) {
@@ -63,6 +70,20 @@ export function projectSkyPosition(alt, az, latitude, aspect = SKY_VIEW_ASPECT) 
   y = Math.min(3, Math.max(-2, y));
   const inView = x >= 0 && x <= 1 && y >= 0 && y <= 1;
   return { x, y, inView };
+}
+
+// 日盘在画布上的半径（屏幕高度归一化单位）：球极投影在低空会被压缩，
+// 因此用高度角 ±0.5° 的投影差值求出「每弧度对应多少屏幕高度」，再乘日盘视半径。
+// 返回 0 表示太阳位于视窗背面（投影发散），此时不做遮挡判定。
+export function getSunScreenRadius(alt, az, latitude, aspect = SKY_VIEW_ASPECT) {
+  const p0 = projectSkyPosition(alt, az, latitude, aspect);
+  const p1 = projectSkyPosition(alt + 0.5, az, latitude, aspect);
+  const dy = p1.y - p0.y;
+  if (!Number.isFinite(dy) || Math.abs(dy) < 1e-9) return 0;
+  const perRadian = dy / (0.5 * DEG);
+  const radius = SUN_ANGULAR_RADIUS * SUN_DISK_SCALE * perRadian * FOREGROUND_SKY_SCALE;
+  if (!Number.isFinite(radius) || radius <= 0) return 0;
+  return Math.min(0.05, radius);
 }
 
 // 月亮亮面在屏幕上的朝向角（弧度，x 右、y 上）：由三维空间中「月亮处指向太阳的切向」经同一套

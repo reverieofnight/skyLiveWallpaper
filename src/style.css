@@ -29,18 +29,14 @@ body {
 }
 
 /* 前景剪影层：位于画布之上，遮挡落到山体 / 湖面后的太阳、月亮与星点；
-   剪影亮度随日光系数（--sky-daylight）平滑变化，夜间自动压暗，与实时夜空协调 */
+   内联 SVG 的明暗、色温与湖面反光由实时天色通过 CSS 变量驱动 */
 #foreground {
   position: fixed;
   inset: 0;
   display: block;
   pointer-events: none;
-  background-image: url('./assets/bg-hills-fore.svg');
-  background-position: center;
-  background-size: cover;
-  background-repeat: no-repeat;
-  filter: brightness(calc(0.55 + 0.45 * var(--sky-daylight, 1)));
-  transition: filter 1.2s linear;
+  filter: brightness(var(--fg-brightness, 1)) saturate(var(--fg-saturate, 1)) sepia(var(--fg-sepia, 0));
+  transition: filter 0.25s linear;
 }
 
 /* ---------------------------------------------------------------------------

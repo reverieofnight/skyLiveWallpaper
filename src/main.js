@@ -2,24 +2,33 @@ import './style.css';
 import { createWeatherRenderer } from './weatherRenderer.js';
 import {
   getSkyState,
+  parseClockMinutes,
   parseLatitudeInput,
   parseLongitudeInput,
   DEFAULT_LATITUDE,
   DEFAULT_LONGITUDE,
 } from './weather/daylight.js';
 import { SEASON_INDEX, resolveAutoSeason } from './weather/season.js';
-import { FOREGROUND_HORIZON_Y, FOREGROUND_SKY_SCALE } from './weather/skyView.js';
+import { FOREGROUND_SKY_SCALE, getSunScreenRadius } from './weather/skyView.js';
+import { buildRidgeProfile, sampleRidgeAt, sampleForegroundOcclusion } from './weather/ridgeProfile.js';
 import { getSunEquatorial } from './weather/ephemeris.js';
 import { createDebugButton, createDebugPanel, isDevDebugDefault } from './debugPanel.js';
 
 // 与 Wallpaper Engine project.json 对应的属性默认值
 const DEFAULTS = {
   season: 'auto',
+  date: '',
+  effectTime: '13:30',
+  flowMode: 'live',
+  playSpeed: 1,
   latitude: '35',
   longitude: '120',
   debug: false,
 };
 
+// 太阳圆盘开始提前淡出的余量（屏幕高度归一化单位）：日盘底缘接近山脊时逐步减弱，
+// 完全沉入山脊（被前景完全遮住）后停止渲染
+const SUN_FADE_LEAD = 0.02;
 // 太阳圆盘与眩光可见度：固定为原 100% 强度对应的档位（15 / 36），夜间随日光系数衰减为 0
 const SUN_VISIBILITY = 15 / 36;
 // 帧率策略：WE 环境按 WE「性能 → FPS」上报值限帧（未收到时用官方建议的 30）；
@@ -47,12 +56,32 @@ function normalize(key, raw) {
       return toBool(raw);
     case 'season':
       return raw === 'auto' || raw in SEASON_INDEX ? raw : 'auto';
+    case 'date': {
+      const text = String(raw ?? '').trim();
+      return parseDateOnly(text) ? text : '';
+    }
+    case 'effectTime': {
+      const minutes = parseClockMinutes(raw);
+      return minutes === null ? DEFAULTS.effectTime : minutesToClockText(minutes);
+    }
+    case 'flowMode':
+      return raw === 'accel' || raw === 'fixed' ? raw : 'live';
+    case 'playSpeed': {
+      const n = Number(raw);
+      return n === 2 || n === 4 ? n : 1;
+    }
     case 'latitude':
     case 'longitude':
       return String(raw ?? '').trim();
     default:
       return raw;
   }
+}
+
+// 场景时刻（分钟）→ HH:MM 文本
+function minutesToClockText(minutes) {
+  const m = ((Math.round(minutes) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 }
 
 // 解析 URL 中的日期参数 YYYY-MM-DD（仅用于预览 / 截图固定日期）
@@ -70,17 +99,13 @@ function parseDateOnly(text) {
 }
 
 const state = { ...DEFAULTS };
-let forcedDate = null;
 
-// 开发 / 预览时可用 URL 参数覆盖（?season=summer&date=2026-06-21&latitude=35&debug=1）
+// 开发 / 预览时可用 URL 参数覆盖（?season=summer&date=2026-06-21&effectTime=08:30&flowMode=fixed&latitude=35&debug=1）
 const query = new URLSearchParams(window.location.search);
 for (const key of Object.keys(DEFAULTS)) {
   if (query.has(key)) {
     state[key] = normalize(key, query.get(key));
   }
-}
-if (query.has('date')) {
-  forcedDate = parseDateOnly(query.get('date'));
 }
 
 const canvas = document.getElementById('sky');
@@ -92,10 +117,139 @@ let lastDrawTime = 0;
 let nextPacedAt = 0;
 let lastRefreshTime = 0;
 let destroyed = false;
-// 调试面板维护的连续场景时钟（毫秒时间戳）：实时 / 加速只改变它的流速，切换时不回跳；
-// 为 null 时直接跟随系统真实时间
-let sceneClockMs = null;
-let lastDaylightVar = '';
+// 连续场景时钟：当前场景时刻 = clockAnchorScene + 真实经过时间 × 场景流速。
+// 实时（1×）/ 加速 / 固定时刻（0）只改变流速，切换时先以当前时刻重新锚定、不回跳；
+// 只有「此刻」、初始加载与 WE 首次属性回调会把场景对齐到指定时刻。调试面板与 WE 属性共用这一时钟。
+const DAY_PLAY_SECONDS = 30; // 加速 1× 时 30 秒走完 24 小时
+let clockAnchorScene = Date.now();
+let clockAnchorPerf = performance.now();
+
+function sceneSpeed() {
+  if (state.flowMode === 'fixed') return 0;
+  if (state.flowMode === 'accel') return ((1440 * 60) / DAY_PLAY_SECONDS) * state.playSpeed;
+  return 1;
+}
+
+function currentSceneMs(nowPerf = performance.now()) {
+  const speed = sceneSpeed();
+  if (speed <= 0) return clockAnchorScene;
+  return clockAnchorScene + Math.max(0, nowPerf - clockAnchorPerf) * speed;
+}
+
+function anchorClock(sceneMs = currentSceneMs()) {
+  clockAnchorScene = sceneMs;
+  clockAnchorPerf = performance.now();
+}
+
+// 由日期文本 YYYY-MM-DD（空则今天）与分钟数构造本地时间戳
+function makeSceneMs(dateText, minutes) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateText || ''));
+  const now = new Date();
+  const year = match ? Number(match[1]) : now.getFullYear();
+  const month = match ? Number(match[2]) - 1 : now.getMonth();
+  const day = match ? Number(match[3]) : now.getDate();
+  const date = new Date(year, month, day, 0, 0, 0, 0);
+  const mm = ((Number(minutes) || 0) % 1440 + 1440) % 1440;
+  date.setMinutes(Math.floor(mm), Math.floor((mm % 1) * 60), 0);
+  return date.getTime();
+}
+
+// 按 state 初始化场景时刻：实时用系统此刻（若指定日期则只替换日期部分）；
+// 加速 / 固定时刻从「日期 + 特效时间」开始
+function initSceneClockFromState() {
+  const now = new Date();
+  const dateText = state.date || formatDateOnly(now);
+  const minutes = state.flowMode === 'live'
+    ? now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60 + now.getMilliseconds() / 60000
+    : parseClockMinutes(state.effectTime) ?? parseClockMinutes(DEFAULTS.effectTime);
+  anchorClock(makeSceneMs(dateText, minutes));
+}
+// 随画布宽高比同步的前景山脊曲线与地平线基准（对齐山脊最高点，非 16:9 下也不漂移）
+let ridgeProfile = buildRidgeProfile(16 / 9);
+let horizonBase = 0.405;
+const fgEl = document.getElementById('foreground');
+const fgGlintEl = fgEl ? fgEl.querySelector('.fg-glint') : null;
+const fgVars = new Map();
+let lastFgUpdateAt = 0;
+
+function setFgVar(name, value) {
+  if (fgVars.get(name) === value) return;
+  fgVars.set(name, value);
+  fgEl.style.setProperty(name, value);
+}
+
+function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+// 前景剪影随实时天色联动：明暗、色温、山脊轮廓光与湖面日月反光
+function updateForeground(s) {
+  if (!fgEl) return;
+  // 加速预览时按 80ms 节流，配合 CSS 过渡保持平滑，避免每帧写 DOM / 重算 SVG 滤镜
+  const now = performance.now();
+  if (now - lastFgUpdateAt < 80) return;
+  lastFgUpdateAt = now;
+  const day = s.daylight.factor;
+  const warmth = s.daylight.warmth;
+  const night = s.night.factor;
+  const sunAlt = s.sun.apparentAlt;
+  const sunX = 0.5 + FOREGROUND_SKY_SCALE * (s.sun.x - 0.5);
+  const moonX = 0.5 + FOREGROUND_SKY_SCALE * (s.moon.x - 0.5);
+  const sunInFrame = clamp(1 - Math.max(0, Math.abs(sunX - 0.5) - 0.42) / 0.26, 0, 1);
+  const moonInFrame = clamp(1 - Math.max(0, Math.abs(moonX - 0.5) - 0.42) / 0.26, 0, 1);
+
+  // 主体明暗：深夜压暗到 0.30，日出日落 0.7 左右，正午 1.0；低空加暖色
+  const brightness = (0.24 + 0.76 * Math.pow(day, 0.58)) * (1 - 0.18 * warmth * day);
+  const saturate = 0.72 + 0.36 * day;
+  const sepia = 0.42 * warmth * clamp(day * 3, 0, 1);
+
+  // 反光色：白天由金橙随太阳升高转暖白，夜间转为银蓝月光
+  const sunWarm = clamp(1 - Math.max(sunAlt, 0) / 26, 0, 1);
+  const dayWeight = clamp(day * 2.2, 0, 1);
+  const glintColor = `rgb(${Math.round(lerp(198, 255, dayWeight))}, ${Math.round(lerp(220, lerp(248, 214, sunWarm), dayWeight))}, ${Math.round(lerp(255, lerp(232, 148, sunWarm), dayWeight))})`;
+
+  // 湖面反光位置与强度：白天太阳主导（低空最强），夜间月亮照面率主导
+  const sunGlint = dayWeight * sunInFrame * clamp((sunAlt + 2) / 7, 0, 1)
+    * (0.50 + 0.50 * (1 - clamp(sunAlt / 55, 0, 1)));
+  const moonGlint = (1 - dayWeight) * moonInFrame * clamp((s.moon.apparentAlt + 1) / 10, 0, 1)
+    * (0.22 + 0.72 * s.moon.illumination);
+  const glintAlpha = clamp(Math.max(sunGlint, moonGlint) * 1.35, 0, 1);
+  const glintX = clamp(dayWeight >= 0.5 ? sunX : moonX, 0.08, 0.92) * 1920;
+
+  const rimAlpha = clamp(glintAlpha * 0.48 * (0.4 + 0.6 * clamp((sunAlt + 2) / 12, 0, 1)) + (1 - dayWeight) * moonGlint * 0.25, 0, 1);
+  const mistAlpha = clamp(0.55 + 0.45 * day - 0.25 * night, 0, 1);
+  const tintWarm = 0.42 * warmth * dayWeight;
+  const tintCool = 0.28 * night;
+
+  setFgVar('--fg-brightness', brightness.toFixed(3));
+  setFgVar('--fg-saturate', saturate.toFixed(3));
+  setFgVar('--fg-sepia', sepia.toFixed(3));
+  setFgVar('--fg-glint-color', glintColor);
+  setFgVar('--fg-glint-alpha', glintAlpha.toFixed(3));
+  setFgVar('--fg-rim-alpha', rimAlpha.toFixed(3));
+  setFgVar('--fg-mist-alpha', mistAlpha.toFixed(3));
+  setFgVar('--fg-tint-color', tintWarm >= tintCool ? '#ff9d5c' : '#2a5c9e');
+  setFgVar('--fg-tint-alpha', clamp(Math.max(tintWarm, tintCool), 0, 1).toFixed(3));
+  if (fgGlintEl) {
+    const transform = `translate(${glintX.toFixed(1)} 0)`;
+    if (fgGlintEl.getAttribute('transform') !== transform) {
+      fgGlintEl.setAttribute('transform', transform);
+    }
+  }
+}
+
+function syncHorizonRemap() {
+  ridgeProfile = buildRidgeProfile(getCanvasAspect());
+  let peak = 0;
+  for (let i = 0; i < ridgeProfile.length; i++) {
+    if (ridgeProfile[i] > peak) peak = ridgeProfile[i];
+  }
+  horizonBase = peak;
+  if (renderer) {
+    renderer.setRidgeProfile(ridgeProfile);
+    renderer.setHorizonRemap(horizonBase, FOREGROUND_SKY_SCALE);
+  }
+}
 
 // 实际渲染帧率统计：只统计真正执行 renderer.render 的帧（WE 限帧跳过的帧不计入）
 let fpsFrames = 0;
@@ -132,7 +286,7 @@ function syncFpsBadge() {
     fpsBadge.classList.toggle('is-visible', visible);
     fpsBadge.title = weDetected
       ? `Wallpaper Engine 性能 FPS 上限：${weFps}`
-      : `目标 ${getTargetFps()} FPS（${accelPlaying ? '加速预览' : '实时画面'}）`;
+      : `目标 ${getTargetFps()} FPS（${sceneSpeed() > 1 ? '加速预览' : '实时画面'}）`;
     if (fpsValueEl) fpsValueEl.textContent = currentFps ? String(currentFps) : '--';
   }
 }
@@ -144,20 +298,10 @@ function resolveLocation() {
   };
 }
 
-// 统一场景时间源：始终跟随系统真实时间连续流逝；调试面板开启时由连续场景时钟驱动
-// （实时 / 加速只改变流速，切换不回跳），URL ?date=YYYY-MM-DD 可固定预览日期。
+// 统一场景时间源：由连续场景时钟驱动（实时 / 加速 / 固定时刻只改变流速，切换不回跳），
 // 白天太阳与夜间月亮星空共用这一时间源与真实日月星历
 function getSceneDate() {
-  if (sceneClockMs !== null) {
-    return new Date(sceneClockMs);
-  }
-  const now = new Date();
-  if (forcedDate) {
-    const date = new Date(forcedDate.getTime());
-    date.setHours(now.getHours(), now.getMinutes(), now.getSeconds(), 0);
-    return date;
-  }
-  return now;
+  return new Date(currentSceneMs());
 }
 
 function getCanvasAspect() {
@@ -168,6 +312,23 @@ function getCanvasAspect() {
     return window.innerWidth / window.innerHeight;
   }
   return 16 / 9;
+}
+
+// 太阳与前景山脊的遮挡判定：日盘露出多少就渲染多少，完全沉入山脊后停止渲染。
+// 日盘能量在地平线以下不再塌陷，太阳由「沉入山后」自然消失，而不是在半空凭空不见。
+function getSunOcclusion() {
+  const s = skyState;
+  if (!s) return 0;
+  const sunX = 0.5 + FOREGROUND_SKY_SCALE * (s.sun.x - 0.5);
+  const sunY = horizonBase + FOREGROUND_SKY_SCALE * s.sun.y;
+  const radius = getSunScreenRadius(
+    s.sun.apparentAlt,
+    s.sun.az,
+    currentLocation.latitude,
+    getCanvasAspect(),
+  );
+  if (radius <= 0) return 0;
+  return sampleForegroundOcclusion(ridgeProfile, sunX, sunY, radius, SUN_FADE_LEAD);
 }
 
 // 把当前天空状态与设置同步到渲染器
@@ -185,27 +346,15 @@ function applyRendererState(sceneDate = null) {
 
   // 天体投影地平线对齐前景剪影最高山脊，画布上方的 #foreground 剪影层遮挡落到山体 / 湖面后的天体；
   // 前景亮度随日光系数平滑变化（夜间自动压暗，与实时夜空协调）
-  renderer.setHorizonRemap(FOREGROUND_HORIZON_Y, FOREGROUND_SKY_SCALE);
-  // 只在值变化时写 DOM，避免无谓的样式重算
-  const daylightText = s.daylight.factor.toFixed(3);
-  if (daylightText !== lastDaylightVar) {
-    document.documentElement.style.setProperty('--sky-daylight', daylightText);
-    lastDaylightVar = daylightText;
-  }
+  renderer.setHorizonRemap(horizonBase, FOREGROUND_SKY_SCALE);
 
-  // 太阳圆盘 / 眩光可见度：夜间随日光系数衰减为 0，由月亮星空接管；日夜切换做 800ms 平滑淡入淡出
-  renderer.setSunVisibility(s.daylight.factor > 0.001 ? SUN_VISIBILITY : 0);
+  // 太阳圆盘 / 眩光可见度：由前景山脊的遮挡范围决定——日盘露出多少渲染多少，
+  // 完全沉入山脊后停止渲染（此时山体已把日盘挡住，日盘不会再半空消失）；切换做 800ms 平滑淡入淡出
+  renderer.setSunVisibility(SUN_VISIBILITY * getSunOcclusion());
+  updateForeground(s);
 }
 
-// sceneTime 传 Date / 毫秒时间戳时更新连续场景时钟（每帧调用）；传 null 退出连续时刻；省略则沿用当前时刻
-function refreshSkyState(sceneTime) {
-  if (sceneTime !== undefined) {
-    sceneClockMs = sceneTime === null
-      ? null
-      : sceneTime instanceof Date
-        ? sceneTime.getTime()
-        : Number(sceneTime);
-  }
+function refreshSkyState() {
   currentLocation = resolveLocation();
   const date = getSceneDate();
   skyState = getSkyState(date, currentLocation.latitude, currentLocation.longitude, getCanvasAspect());
@@ -217,8 +366,12 @@ function refreshSkyState(sceneTime) {
 function getNightParams() {
   if (!skyState) return null;
   const s = skyState;
-  const horizonFade = clamp((s.moon.apparentAlt + 1.5) / 3.5, 0, 1);
-  const moonLight = s.moon.aboveHorizon ? s.moon.visibility * horizonFade : 0;
+  // 月亮按屏幕位置与起伏山脊的关系淡出，沉到对应方位的山脊后才消失
+  const moonX = 0.5 + FOREGROUND_SKY_SCALE * (s.moon.x - 0.5);
+  const moonY = horizonBase + FOREGROUND_SKY_SCALE * s.moon.y;
+  const ridgeY = sampleRidgeAt(ridgeProfile, moonX);
+  const horizonFade = clamp((moonY - ridgeY + 0.015) / 0.055, 0, 1);
+  const moonLight = s.moon.visibility * horizonFade;
   return {
     time: performance.now() / 1000,
     moonX: s.moon.x,
@@ -244,7 +397,8 @@ function drawFrame(now) {
   if (now + 1 < nextPacedAt) return;
   nextPacedAt += interval;
   if (nextPacedAt < now) nextPacedAt = now + interval;
-  if (!skyState) {
+  if (!skyState || sceneSpeed() > 1) {
+    // 加速预览时每帧重算，与渲染帧同步，避免画面跳帧
     refreshSkyState();
   }
   if (renderer) {
@@ -259,6 +413,7 @@ function handleResize() {
   if (renderer) {
     renderer.resize(window.innerWidth, window.innerHeight);
   }
+  syncHorizonRemap();
   refreshSkyState();
 }
 
@@ -271,6 +426,7 @@ function handleContextRestored() {
   }
   renderer = next;
   renderer.resize(window.innerWidth, window.innerHeight);
+  syncHorizonRemap();
   refreshSkyState();
 }
 
@@ -281,6 +437,7 @@ function init() {
     return;
   }
   renderer.resize(window.innerWidth, window.innerHeight);
+  syncHorizonRemap();
   refreshSkyState();
   rafId = requestAnimationFrame(drawFrame);
 }
@@ -289,11 +446,11 @@ function init() {
 // WE 启动后会很快回调 applyUserProperties，以此识别当前处于 WE 环境；
 // 若一段时间内从未收到回调，则视为非 WE 环境（普通浏览器预览），默认显示调试悬浮窗。
 let weDetected = false;
+let wePropsReady = false;
 let weFps = WE_DEFAULT_FPS;
-let accelPlaying = false;
 
 function getTargetFps() {
-  return weDetected ? weFps : accelPlaying ? BROWSER_ACCEL_FPS : BROWSER_REALTIME_FPS;
+  return weDetected ? weFps : sceneSpeed() > 1 ? BROWSER_ACCEL_FPS : BROWSER_REALTIME_FPS;
 }
 const WE_DETECT_TIMEOUT_MS = 800;
 window.wallpaperPropertyListener = {
@@ -316,23 +473,62 @@ window.wallpaperPropertyListener = {
     if (!properties) {
       return;
     }
-    let changed = false;
+    // 先记录改动前的场景时刻（仍按旧流速计算），后续改日期 / 时间 / 流速都以它为新锚点
+    const prevSceneMs = currentSceneMs();
+    const changed = [];
     for (const key of Object.keys(DEFAULTS)) {
       if (properties[key] && properties[key].value !== undefined) {
         const next = normalize(key, properties[key].value);
         if (state[key] !== next) {
           state[key] = next;
-          changed = true;
+          changed.push(key);
         }
       }
     }
-    if (changed) {
+    if (!wePropsReady) {
+      // 首次回调：按 WE 属性初始化场景时刻（实时对齐系统此刻；加速 / 固定从「日期 + 特效时间」开始）
+      wePropsReady = true;
+      initSceneClockFromState();
+      nextPacedAt = 0;
+      syncFpsBadge();
+    } else {
+      applyWeClockChanges(changed, prevSceneMs);
+    }
+    if (changed.length) {
       syncDebugUI();
       if (debugPanel) debugPanel.sync();
-      refreshSkyState();
     }
+    refreshSkyState();
   },
 };
+
+// WE 属性改动作用于共享场景时钟：日期 / 特效时间作为跳转目标（改日期保时分秒、改时间保日期），
+// 流速与倍率只改流速；统一从改动前的场景时刻（prevSceneMs）重新锚定，切换流速不回跳
+function applyWeClockChanges(changed, prevSceneMs) {
+  if (!changed.length) return;
+  let sceneMs = prevSceneMs;
+  if (changed.includes('date')) {
+    const cur = new Date(sceneMs);
+    const dateText = state.date || formatDateOnly(cur);
+    sceneMs = makeSceneMs(
+      dateText,
+      cur.getHours() * 60 + cur.getMinutes() + cur.getSeconds() / 60 + cur.getMilliseconds() / 60000,
+    );
+  }
+  if (changed.includes('effectTime')) {
+    const cur = new Date(sceneMs);
+    sceneMs = makeSceneMs(
+      formatDateOnly(cur),
+      parseClockMinutes(state.effectTime) ?? parseClockMinutes(DEFAULTS.effectTime),
+    );
+  }
+  const clockKeys = ['date', 'effectTime', 'flowMode', 'playSpeed'];
+  if (clockKeys.some((key) => changed.includes(key))) {
+    anchorClock(sceneMs);
+    nextPacedAt = 0;
+    syncFpsBadge();
+  }
+}
 
 window.addEventListener('resize', handleResize);
 
@@ -360,6 +556,7 @@ window.addEventListener('beforeunload', () => {
   }
 });
 
+initSceneClockFromState();
 init();
 
 // ---------------------------------------------------------------------------
@@ -467,26 +664,91 @@ function syncDebugUI({ autoOpen = false } = {}) {
   if (!debugPanel) {
     debugPanel = createDebugPanel({
       state,
-      defaults: DEFAULTS,
       normalize,
-      onChange: refreshSkyState,
-      onDateChange(text) {
-        forcedDate = parseDateOnly(text);
-        refreshSkyState();
-      },
-      // 点击季节：把日期跳到该季节的节气当天（春分 / 夏至 / 秋分 / 冬至），时刻保持不变
-      onSeasonSelect(seasonKey) {
-        const target = getSeasonTermDate(seasonKey);
-        if (!target) return '';
-        forcedDate = target;
-        return formatDateOnly(target);
-      },
-      initialDate: forcedDate ? formatDateOnly(forcedDate) : '',
+      getSceneMs: () => currentSceneMs(),
       getReadout: getDebugReadout,
-      onFlowStateChange(fast) {
-        accelPlaying = fast;
+      // 时间流速 / 倍率：只改变流速，先以当前时刻锚定，切换不回跳
+      onFlowModeChange(mode) {
+        anchorClock();
+        state.flowMode = normalize('flowMode', mode);
         nextPacedAt = 0;
         syncFpsBadge();
+        refreshSkyState();
+      },
+      onPlaySpeedChange(speed) {
+        anchorClock();
+        state.playSpeed = normalize('playSpeed', speed);
+        nextPacedAt = 0;
+        syncFpsBadge();
+        refreshSkyState();
+      },
+      // 拖动特效时间滑块 / 点快捷时段：停止流逝并锁定为固定时刻
+      onFixedTime(minutes) {
+        const cur = new Date(currentSceneMs());
+        const dateText = formatDateOnly(cur);
+        const m = ((Number(minutes) || 0) % 1440 + 1440) % 1440;
+        state.flowMode = 'fixed';
+        state.date = dateText;
+        state.effectTime = minutesToClockText(m);
+        anchorClock(makeSceneMs(dateText, m));
+        nextPacedAt = 0;
+        syncFpsBadge();
+        refreshSkyState();
+      },
+      // 「此刻」是唯一跳回系统真实日期与时刻的入口，并恢复 1× 实时
+      onNow() {
+        const now = new Date();
+        state.flowMode = 'live';
+        state.date = formatDateOnly(now);
+        state.effectTime = minutesToClockText(now.getHours() * 60 + now.getMinutes());
+        anchorClock(now.getTime());
+        nextPacedAt = 0;
+        syncFpsBadge();
+        refreshSkyState();
+      },
+      // 切换日期保留当前时分秒
+      onDateChange(text) {
+        const cur = new Date(currentSceneMs());
+        const dateText = normalize('date', text) || formatDateOnly(cur);
+        state.date = dateText;
+        anchorClock(makeSceneMs(
+          dateText,
+          cur.getHours() * 60 + cur.getMinutes() + cur.getSeconds() / 60 + cur.getMilliseconds() / 60000,
+        ));
+        nextPacedAt = 0;
+        syncFpsBadge();
+        refreshSkyState();
+      },
+      // 点击季节：春 / 夏 / 秋 / 冬 跳到对应节气当天（春分 / 夏至 / 秋分 / 冬至），时分秒保持不变
+      onSeasonSelect(seasonKey) {
+        state.season = normalize('season', seasonKey);
+        if (seasonKey !== 'auto') {
+          const target = getSeasonTermDate(seasonKey);
+          if (target) {
+            const cur = new Date(currentSceneMs());
+            const dateText = formatDateOnly(target);
+            state.date = dateText;
+            anchorClock(makeSceneMs(
+              dateText,
+              cur.getHours() * 60 + cur.getMinutes() + cur.getSeconds() / 60 + cur.getMilliseconds() / 60000,
+            ));
+            nextPacedAt = 0;
+            syncFpsBadge();
+          }
+        }
+        refreshSkyState();
+      },
+      onLocationChange() {
+        refreshSkyState();
+      },
+      onReset() {
+        const keepDebug = state.debug;
+        Object.assign(state, DEFAULTS);
+        state.debug = keepDebug;
+        anchorClock(Date.now());
+        nextPacedAt = 0;
+        syncFpsBadge();
+        refreshSkyState();
       },
     });
     if (autoOpen) debugPanel.open();

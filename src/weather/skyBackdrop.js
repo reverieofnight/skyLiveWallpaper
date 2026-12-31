@@ -103,6 +103,7 @@ uniform float u_bright;    // 太阳亮度倍率（面板亮度滑块）
 uniform float u_yBase;     // 屏幕 y 重映射：screenY = u_yBase + u_yScale * canonicalY（地平线对齐前景剪影最高山脊）
 uniform float u_yScale;
 uniform sampler2D u_noise; // 可平铺梯度噪声（32×32 格）
+uniform sampler2D u_ridge; // 256×1 前景山脊高度曲线（R 通道：自画布底部起的屏幕高度）
 
 const float VIEW_SCALE = 0.8;
 const float PI = 3.141592653589793;
@@ -179,6 +180,12 @@ float vnoise( vec2 p ) {
 
 void main() {
   float aspect = u_res.x / max( u_res.y, 1.0 );
+  // 前景山脊在当前屏幕横坐标处的高度（自底 0~1）；地平线辉光与日盘消失都沿这条起伏曲线，
+  // 而不是一条水平直线，使太阳真正沉入山脊而非在半空截断
+  float ridge = texture2D( u_ridge, vec2( v_uv.x, 0.5 ) ).r;
+  float aboveRidge = v_uv.y - ridge;
+  float ridgeUp = clamp( aboveRidge / 0.30, 0.0, 1.0 );
+
   // 反算当前像素对应的天穹方向（与 skyView.js 的球极投影互为逆变换）
   // 先按 u_yBase / u_yScale 还原到 canonical 画布坐标：x、y 使用同一缩放（保角），地平线（v=0）落在前景剪影最高山脊处
   float u = ( ( ( v_uv.x - 0.5 ) / u_yScale ) * aspect ) / VIEW_SCALE;
@@ -242,11 +249,11 @@ void main() {
   vec3 Fex = exp( -( betaR * sR + betaMExt * sM ) );
 
   float cosTheta = dot( direction, sunDir );
-  float horizonMask = smoothstep( -0.15, 0.0, direction.y );
+  float horizonMask = smoothstep( -0.02, 0.05, aboveRidge );
   float rPhase = rayleighPhase( ( cosTheta * horizonMask ) * 0.5 + 0.5 );
   vec3 betaRTheta = betaR * rPhase;
   vec3 g = clamp( vec3( mieDirectionalG ), -0.99, 0.99 );
-  vec3 mPhase = hgPhase( cosTheta, g ) * smoothstep( -0.06, 0.0, direction.y );
+  vec3 mPhase = hgPhase( cosTheta, g ) * smoothstep( -0.02, 0.04, aboveRidge );
   vec3 betaMTheta = betaM * mPhase;
   vec3 betaScatOverExt = ( betaRTheta + betaMTheta ) / ( betaR + betaMExt );
   vec3 LinBase = max( vec3( 0.0 ), vSunE * betaScatOverExt * ( 1.0 - Fex ) );
@@ -268,16 +275,24 @@ void main() {
   float mu2 = clamp( 1.0 - ( oX * oX + flatY * flatY ) / ( sunRadius * sunRadius ), 0.0, 1.0 );
   float mu = sqrt( mu2 );
   vec3 sundisc = smoothstep( 0.0, 0.28, mu2 ) * ( vec3( 0.561, 0.479, 0.3568 ) + vec3( 0.6585, 0.7815, 0.9648 ) * mu )
-    * smoothstep( -0.002, 0.002, direction.y );
+    * smoothstep( -0.004, 0.004, aboveRidge );
   // 只保留太阳所在一侧的方向：球极投影对跖点（-sunDir）在切平面上的投影同样是 0，不加这层会画出第二个太阳
   sundisc *= smoothstep( 0.0, 0.5, cosAng );
-  vec3 sundiscColor = ( 760.0 * sundisc ) * min( vSunE * Fex, 80.0 ) * u_sunVis * mix( 0.35, 1.35, clamp( u_bright, 0.0, 2.0 ) );
+  // 日盘能量：物理天空的太阳能量在地平线以下会迅速塌陷（那是散射模型的性质，不是日盘本身的），
+  // 直接套到日盘上会让太阳在山脊之上凭空消失。日盘改用地平线能量并缓慢衰减，
+  // 日盘何时消失完全交给前景山脊的遮挡范围决定（u_sunVis 由主线程按山脊遮挡计算）
+  float discZenith = max( sunDir.y, 0.0 );
+  vec3 discSunE = sunIntensity( discZenith )
+    * exp( -( ozoneExtinction ) * absorptionColor / sqrt( max( 0.0, sunDir.y ) * max( 0.0, sunDir.y ) + 0.004 ) )
+    * exp( -0.05 * max( 0.0, -u_sunAlt ) );
+  vec3 sundiscColor = ( 760.0 * sundisc ) * min( discSunE * Fex, 80.0 ) * u_sunVis * mix( 0.35, 1.35, clamp( u_bright, 0.0, 2.0 ) );
 
   vec3 skyInscatter = Lin * 0.04 + vec3( 0.0, 0.0003, 0.00075 );
   // 镜头/大气前向眩光：让过曝太阳周围形成柔和的泛光过渡（与 Mie 散射叠加，低空收敛）
   float cpos = max( cosAng, 0.0 );
   float glare = 0.18 * pow( cpos, 18.0 ) + 0.05 * pow( cpos, 5.0 );
-  skyInscatter += vec3( 1.0, 0.965, 0.90 ) * glare * u_sunVis * smoothstep( -4.0, 1.0, u_sunAlt );
+  // 眩光跟随日盘沉入山脊：日盘在地平线以下仍露在山脊上时，周围辉光不应先于日盘消失
+  skyInscatter += vec3( 1.0, 0.965, 0.90 ) * glare * u_sunVis * smoothstep( -10.0, 1.0, u_sunAlt );
   vec3 texColor = skyInscatter + L0 * 0.04 + sundiscColor;
 
   // ---- 高空薄云：弧形云层壳 + 宏/细多阶噪声 + 透视投影 + 自阴影 + 双叶 HG 散射 ----
@@ -423,9 +438,9 @@ void main() {
 
   // ---- 深夜 / 晨昏前段备用天色（物理模型在太阳低于地平线后无能量） ----
   float altDeg = u_sunAlt;
-  float nightW = 1.0 - smoothstep( -15.0, -7.0, altDeg );
-  float twiT = smoothstep( -11.0, 0.0, altDeg );
-  float grad = smoothstep( 0.0, 0.90, pow( max( up, 0.0 ), 0.62 ) );
+  float nightW = 1.0 - smoothstep( -16.0, -8.0, altDeg );
+  float twiT = smoothstep( -12.0, 0.0, altDeg );
+  float grad = smoothstep( 0.0, 0.90, pow( ridgeUp, 0.62 ) );
   vec3 nightSky = mix( vec3( 0.020, 0.030, 0.060 ), vec3( 0.003, 0.006, 0.016 ), grad );
   vec3 twiHorizon = mix( vec3( 0.075, 0.105, 0.225 ), vec3( 0.440, 0.540, 0.740 ), twiT );
   vec3 twiZenith = mix( vec3( 0.012, 0.028, 0.085 ), vec3( 0.120, 0.220, 0.470 ), twiT );
@@ -439,17 +454,17 @@ void main() {
   float azOff = atan( right, along );
   float dAz2 = mod( azOff - radians( u_sunAzOff ) + PI, TWO_PI ) - PI;
   float sunSide = exp( -pow( dAz2 / mix( 0.55, 2.0, twiT ), 2.0 ) );
-  float horizonBand = exp( -max( up, 0.0 ) * mix( 3.4, 5.2, twiT ) );
-  vec3 warm = mix( vec3( 1.0, 0.28, 0.07 ), vec3( 1.0, 0.60, 0.26 ), smoothstep( 0.0, 0.45, max( up, 0.0 ) ) * ( 0.35 + 0.65 * twiT ) );
+  float horizonBand = exp( -ridgeUp * mix( 1.15, 1.75, twiT ) );
+  vec3 warm = mix( vec3( 1.0, 0.28, 0.07 ), vec3( 1.0, 0.60, 0.26 ), smoothstep( 0.0, 0.45, ridgeUp ) * ( 0.35 + 0.65 * twiT ) );
   twiSky = mix( twiSky, warm, clamp( sunSide * horizonBand * mix( 0.30, 0.96, twiT ), 0.0, 1.0 ) );
   float antiSide = smoothstep( 0.10, -0.75, cos( dAz2 ) );
-  float belt = exp( -pow( ( max( up, 0.0 ) - 0.14 ) / 0.12, 2.0 ) );
+  float belt = exp( -pow( ( ridgeUp - 0.35 ) / 0.30, 2.0 ) );
   twiSky += vec3( 0.55, 0.34, 0.44 ) * belt * antiSide * twiT * 0.20;
   twiSky += vec3( 0.50, 0.30, 0.12 ) * pow( max( 0.0, cosAng ), 10.0 ) * ( 0.12 + 0.40 * twiT );
   vec3 fallback = mix( twiSky, nightSky, nightW );
 
-  // 物理天空在太阳略高于地平线时接管，低于地平线后与暮光渐变平滑交叉
-  float physW = smoothstep( -4.0, 2.5, altDeg );
+  // 物理天空在太阳略高于地平线时接管，低于地平线后与暮光渐变平滑交叉（下界留足太阳沉到山脊的角度）
+  float physW = smoothstep( -10.0, 2.5, altDeg );
   vec3 col = mix( fallback, phys, physW );
 
   // 8 位量化抖动
@@ -522,6 +537,7 @@ export function createSkyBackdropLayer(gl, bindAttribs) {
   const uYBase = gl.getUniformLocation(program, 'u_yBase');
   const uYScale = gl.getUniformLocation(program, 'u_yScale');
   const uNoise = gl.getUniformLocation(program, 'u_noise');
+  const uRidge = gl.getUniformLocation(program, 'u_ridge');
 
   let pxWidth = 1;
   let pxHeight = 1;
@@ -531,11 +547,16 @@ export function createSkyBackdropLayer(gl, bindAttribs) {
     pxHeight = Math.max(1, height);
   }
 
-  function render({ sunAlt = -90, sunAzOff = 0, season = 0, time = 0, sunVis = 1, bright = 1, yBase = 0, yScale = 1 } = {}) {
+  function render({ sunAlt = -90, sunAzOff = 0, season = 0, time = 0, sunVis = 1, bright = 1, yBase = 0, yScale = 1, ridgeTex = null } = {}) {
     gl.useProgram(program);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, noiseTex);
     gl.uniform1i(uNoise, 0);
+    if (ridgeTex) {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, ridgeTex);
+      gl.uniform1i(uRidge, 1);
+    }
     bindAttribs([{ location: aPos, buffer, size: 2 }]);
     gl.uniform2f(uRes, pxWidth, pxHeight);
     gl.uniform1f(uSunAlt, sunAlt);

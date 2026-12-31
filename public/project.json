@@ -11,6 +11,16 @@
         "ui_season_summer": "Summer",
         "ui_season_autumn": "Autumn",
         "ui_season_winter": "Winter",
+        "ui_date": "Date (YYYY-MM-DD, blank = today)",
+        "ui_effect_time": "Effect Time (HH:MM)",
+        "ui_flow_mode": "Time Flow",
+        "ui_flow_mode_live": "Live (1x)",
+        "ui_flow_mode_accel": "Accelerated",
+        "ui_flow_mode_fixed": "Fixed Time",
+        "ui_play_speed": "Accel Speed",
+        "ui_play_speed_1": "1x (30s per day)",
+        "ui_play_speed_2": "2x",
+        "ui_play_speed_4": "4x",
         "ui_latitude": "Observer Latitude (-90~90)",
         "ui_longitude": "Observer Longitude (-180~180)",
         "ui_debug": "Show Debug (Settings Button)"
@@ -22,6 +32,16 @@
         "ui_season_summer": "夏",
         "ui_season_autumn": "秋",
         "ui_season_winter": "冬",
+        "ui_date": "日期（YYYY-MM-DD，留空为今天）",
+        "ui_effect_time": "特效时间（HH:MM）",
+        "ui_flow_mode": "时间流速",
+        "ui_flow_mode_live": "实时（1×）",
+        "ui_flow_mode_accel": "加速",
+        "ui_flow_mode_fixed": "固定时刻",
+        "ui_play_speed": "加速倍率",
+        "ui_play_speed_1": "1×（30 秒一天）",
+        "ui_play_speed_2": "2×",
+        "ui_play_speed_4": "4×",
         "ui_latitude": "观测纬度（-90~90）",
         "ui_longitude": "观测经度（-180~180）",
         "ui_debug": "显示调试"
@@ -42,23 +62,61 @@
         "type": "combo",
         "value": "auto"
       },
-      "latitude": {
+      "date": {
         "index": 1,
         "order": 101,
+        "text": "ui_date",
+        "type": "textinput",
+        "value": ""
+      },
+      "effectTime": {
+        "index": 2,
+        "order": 102,
+        "text": "ui_effect_time",
+        "type": "textinput",
+        "value": "13:30"
+      },
+      "flowMode": {
+        "index": 3,
+        "options": [
+          { "label": "ui_flow_mode_live", "value": "live" },
+          { "label": "ui_flow_mode_accel", "value": "accel" },
+          { "label": "ui_flow_mode_fixed", "value": "fixed" }
+        ],
+        "order": 103,
+        "text": "ui_flow_mode",
+        "type": "combo",
+        "value": "live"
+      },
+      "playSpeed": {
+        "index": 4,
+        "options": [
+          { "label": "ui_play_speed_1", "value": "1" },
+          { "label": "ui_play_speed_2", "value": "2" },
+          { "label": "ui_play_speed_4", "value": "4" }
+        ],
+        "order": 104,
+        "text": "ui_play_speed",
+        "type": "combo",
+        "value": "1"
+      },
+      "latitude": {
+        "index": 5,
+        "order": 105,
         "text": "ui_latitude",
         "type": "textinput",
         "value": "35"
       },
       "longitude": {
-        "index": 2,
-        "order": 102,
+        "index": 6,
+        "order": 106,
         "text": "ui_longitude",
         "type": "textinput",
         "value": "120"
       },
       "debug": {
-        "index": 3,
-        "order": 103,
+        "index": 7,
+        "order": 107,
         "text": "ui_debug",
         "type": "bool",
         "value": false

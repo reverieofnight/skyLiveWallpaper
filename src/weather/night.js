@@ -43,6 +43,7 @@ uniform float u_phaseDir;   // 亮面朝向角（弧度，x 右、y 上）：由
 uniform float u_moonLight;  // 月亮整体亮度系数 0~1（含高太阳轻微压暗、低空消光与地平线淡入淡出）
 uniform float u_mapReady;   // 真实月面贴图是否已就绪（0 = 程序化占位月面，1 = 真实贴图）
 uniform sampler2D u_map; // 等距圆柱投影月面贴图（居中 0° 经线，上北下南）
+uniform sampler2D u_ridge; // 256×1 前景山脊高度曲线（R 通道：自画布底部起的屏幕高度）
 
 const float MOON_RADIUS = 0.034;  // 月亮半径（画布高度倍数）
 const float MOON_AXIS_TILT = 0.34;// 自转轴相对画面竖直线的倾角（弧度，约 19.5°，北极略向右倾）
@@ -133,6 +134,10 @@ void main() {
     vec3 moonLayer = (surface * illum * disk + haloCol * halo * (1.0 - disk) * u_night) * u_moonLight;
     col = col * (1.0 - disk) + moonLayer;
   }
+
+  // 沿起伏山脊遮挡月亮与月晕：低于山脊处平滑淡出，由前景剪影层真实挡住
+  float ridge = texture2D( u_ridge, vec2( uv.x, 0.5 ) ).r;
+  col *= smoothstep( ridge - 0.002, ridge + 0.004, uv.y );
 
   vec3 lit3 = col;
   float a = clamp(max(lit3.r, max(lit3.g, lit3.b)), 0.0, 1.0);
@@ -235,12 +240,16 @@ uniform vec2 u_moon;     // 月亮中心（归一化坐标，y 向上）
 uniform float u_moonLight; // 月亮是否可见（>0 时星点在月面圆盘内被遮挡）
 uniform float u_yBase;   // 与月亮着色器相同的屏幕 y 重映射
 uniform float u_yScale;
+uniform sampler2D u_ridge; // 256×1 前景山脊高度曲线
 const float MOON_RADIUS = 0.034;
 
 void main() {
   vec2 p = gl_PointCoord * 2.0 - 1.0;
   float r2 = dot(p, p);
   if (r2 > 1.0) discard;
+  // 低于山脊的星点不显示
+  float ridge = texture2D( u_ridge, vec2( gl_FragCoord.x / u_res.x, 0.5 ) ).r;
+  if ( gl_FragCoord.y / u_res.y < ridge ) discard;
   // 月面圆盘遮挡：月亮整体用半透明叠加绘制，暗面接近透明，需要单独把圆盘内的星点剔除
   if (u_moonLight > 0.001) {
     float aspect = u_res.x / u_res.y;
@@ -359,8 +368,10 @@ export function createNightLayer(gl, bindAttribs) {
   const uMap = gl.getUniformLocation(program, 'u_map');
   const uYBase = gl.getUniformLocation(program, 'u_yBase');
   const uYScale = gl.getUniformLocation(program, 'u_yScale');
+  const uRidge = gl.getUniformLocation(program, 'u_ridge');
   gl.useProgram(program);
   gl.uniform1i(uMap, 0);
+  gl.uniform1i(uRidge, 1);
 
   // 真实亮星程序与静态顶点缓冲（519 颗星，坐标 / 颜色 / 星等固定不变，每帧只更新恒星时、纬度等 uniform）
   const starVs = compileShader(gl, gl.VERTEX_SHADER, STAR_VERT_SRC);
@@ -403,6 +414,7 @@ export function createNightLayer(gl, bindAttribs) {
     dpr: gl.getUniformLocation(starProgram, 'u_dpr'),
     yBase: gl.getUniformLocation(starProgram, 'u_yBase'),
     yScale: gl.getUniformLocation(starProgram, 'u_yScale'),
+    ridge: gl.getUniformLocation(starProgram, 'u_ridge'),
   };
 
   // 真实月面贴图：外部 JPG 异步加载后上传为 2 的幂尺寸纹理（256×128：经度方向 REPEAT 无缝、纬度方向 CLAMP、三线性 mipmap）
@@ -455,8 +467,13 @@ export function createNightLayer(gl, bindAttribs) {
     latitude = 35,
     yBase = 0,
     yScale = 1,
+    ridgeTex = null,
   }) {
     if (night <= 0.001 && moonLight <= 0.001 && stars <= 0.001) return;
+    if (ridgeTex) {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, ridgeTex);
+    }
     // 1) 月亮 + 月晕
     gl.useProgram(program);
     bindAttribs([{ location: aPos, buffer, size: 2 }]);
@@ -495,6 +512,7 @@ export function createNightLayer(gl, bindAttribs) {
       gl.uniform1f(starU.night, stars);
       gl.uniform1f(starU.time, time);
       gl.uniform1f(starU.dpr, dpr);
+      gl.uniform1i(starU.ridge, 1);
       gl.drawArrays(gl.POINTS, 0, STAR_COUNT);
     }
   }
