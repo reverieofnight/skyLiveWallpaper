@@ -381,13 +381,14 @@ void main() {
             float bodyMask = smoothstep( threshold - 0.01, threshold + 0.15, midMax );
             micro = mix( wispy * 0.09, billow * 0.16, bodyMask );
           }
-          float sculpt = 0.12 * n3 + ( 0.06 * n4 + micro ) * detailFade;
+          float sculpt = 0.18 * n3 + ( 0.10 * n4 + micro * 1.3 ) * detailFade;
           float fieldBase = clamp( macroBase + sculpt * mix( 0.90, 0.60, clamp( macroBase, 0.0, 1.0 ) ), 0.0, 1.0 );
           float fieldTop = clamp( macroTop + sculpt * mix( 1.20, 0.80, clamp( macroTop, 0.0, 1.0 ) ), 0.0, 1.0 );
           if ( max( fieldBase, fieldTop ) > threshold ) {
-            float depthNorm = max( 0.18, 0.88 - threshold * 0.88 );
+            // 竖向密度坡度：原来很窄（≈0.22），云的轮廓因此像剪纸；放宽后边缘变成柔和过渡
+            float depthNorm = max( 0.34, 1.35 - threshold * 1.20 );
             float pathStretch = 1.0 / max( direction.y, 0.28 );
-            float stepSigma = cloudDensity * ( 22.0 / 4.0 ) * mix( 1.0, pathStretch, 0.55 );
+            float stepSigma = cloudDensity * ( 32.0 / 4.0 ) * mix( 1.0, pathStretch, 0.55 );
             float vis = 1.0;
             float densitySum = 0.0;
             float accumH = 0.0;
@@ -398,9 +399,10 @@ void main() {
               float colNoise = mix( fieldBase, fieldTop, h );
               float colClamped = clamp( ( colNoise - threshold ) / depthNorm, 0.0, 1.0 );
               float towerHeight = ( 2.25 * colClamped ) / ( 1.0 + 1.25 * colClamped );
-              float baseShape = smoothstep( 0.0, 0.13, h );
-              float crownCap = smoothstep( 0.0, 0.32, towerHeight - h + 0.07 );
-              float localDensity = colClamped * ( 0.45 + 0.75 * baseShape ) * crownCap;
+              // 云底渐入：4 步积分下原来一步就满密度 → 云底平直如剪纸
+              float baseShape = smoothstep( 0.0, 0.30, h );
+              float crownCap = smoothstep( 0.0, 0.45, towerHeight - h + 0.05 );
+              float localDensity = colClamped * ( 0.72 + 0.95 * baseShape ) * crownCap;
               float x = localDensity * stepSigma;
               float stepTrans = 1.0 / ( 1.0 + x + 0.5 * x * x );
               float w = vis * ( 1.0 - stepTrans );
@@ -411,7 +413,10 @@ void main() {
               densitySum += localDensity;
             }
             float horizonFade = smoothstep( 0.0, 0.035 + 0.05 * cloudElevation, direction.y );
-            float alpha = ( 1.0 - exp( -densitySum * stepSigma ) ) * horizonFade;
+            // 外轮廓软化：外层门限原本是硬等值线（云的边缘像撕下来的纸片），
+            // 改为按宏观噪声与门限的距离平滑淡入
+            float silhouette = mix( 0.40, 1.0, smoothstep( threshold - 0.18, threshold - 0.02, max( macroBase, macroTop ) ) );
+            float alpha = ( 1.0 - exp( -densitySum * stepSigma ) ) * horizonFade * silhouette;
             cloudAlpha = alpha;
             if ( alpha > 0.001 ) {
               float invW = 1.0 / max( 1.0 - vis, 1e-4 );
@@ -430,7 +435,8 @@ void main() {
               float shadow3D = max( 0.0, sunTower - ( hEff + sunRise ) );
               float slopeShadow = max( 0.0, sunRaw - fieldEff );
               float overheadDepth = max( 0.0, towerEff - hEff );
-              float densityExt = cloudDensity * ( 0.70 + 1.30 * cloudDensity );
+              // 自遮蔽强度：决定云顶受光、云底沉暗的对比，系数太小会让整片云亮度一致（贴纸感）
+              float densityExt = cloudDensity * ( 1.30 + 1.80 * cloudDensity );
               float tau = densityExt * ( shadow3D * 3.8 + slopeShadow * 6.0 + overheadDepth * mix( 0.8, 3.0, max( 0.0, sunDir.y ) ) + sunColDepth * 0.8 );
               float fwdInv = inversesqrt( 1.5184 - 1.44 * cosTheta );
               float hgFwd = min( 0.4816 * fwdInv * fwdInv * fwdInv, 4.5 );
@@ -440,7 +446,7 @@ void main() {
               float optDepth = densitySum * stepSigma;
               float powder = mix( 1.0 - 0.36 * exp( -optDepth * 1.3 ), 1.0, max( 0.0, cosTheta ) );
               float scatter = exp( -tau ) * phase * powder
-                + 0.48 / ( 1.0 + 0.32 * tau ) * mix( 1.0, min( phase, 1.3 ), 0.28 );
+                + 0.46 / ( 1.0 + 0.62 * tau ) * mix( 1.0, min( phase, 1.3 ), 0.28 );
               float dayFactor = max( smoothstep( -0.1, 0.02, sunDir.y ), 0.03 );
               vec3 sunColor = vSunE * vSunFex * mix( 0.011, 0.028, smoothstep( 0.0, 0.5, sunDir.y ) );
               vec3 ambientScat = ( betaR * ( THREE_OVER_SIXTEENPI * 1.5 ) + betaM * ONE_OVER_FOURPI ) / ( betaR + betaMExt );
@@ -520,11 +526,17 @@ void main() {
     float mBack = inversesqrt( 1.0625 + 0.5 * cosM );
     float mPhase = mix( 0.9375 * mBack * mBack * mBack, min( 0.4816 * mFwd * mFwd * mFwd, 4.5 ), 0.6 );
     float moonScatter = 0.10 + 0.22 * min( mPhase, 1.8 );
-    vec3 moonLight = vec3( 0.60, 0.72, 1.0 ) * u_moonLight * moonScatter * 0.55 * ( 0.30 + 0.70 * cloudField );
-    vec3 cityLight = vec3( 1.0, 0.47, 0.21 ) * 0.18 * exp( -ridgeUp * 1.35 ) * ( 0.25 + 0.75 * ( 1.0 - cloudHeight ) );
+    // 月光：银蓝，近月方向前向散射更强；云顶比云底更接近月亮，穿透更多
+    vec3 moonLight = vec3( 0.60, 0.72, 1.0 ) * u_moonLight * moonScatter * 0.55
+      * ( 0.30 + 0.70 * cloudField ) * ( 0.55 + 0.45 * cloudHeight );
+    // 城镇光污染：暖橙，从下方照亮贴地平的云底（越靠云底越亮），越靠近地平线越强
+    vec3 cityLight = vec3( 1.0, 0.55, 0.30 ) * 0.22 * exp( -ridgeUp * 1.35 )
+      * ( 0.20 + 0.80 * ( 1.0 - cloudHeight ) ) * ( 0.45 + 0.55 * cloudField );
     // 云体散射走的天光：云遮住身后大部分天光（气辉 / 银河背景），于是无月光处呈暗色块
     vec3 skyGlow = fallback * 0.72;
-    vec3 nightCloudCol = skyGlow + moonLight + cityLight;
+    // 云的厚薄决定自身明暗：厚处挡掉更多天光、反射也更少，避免整片云成为一块平涂色板
+    float bodyShade = mix( 0.62, 1.0, cloudField );
+    vec3 nightCloudCol = skyGlow + ( moonLight + cityLight ) * bodyShade;
     col = mix( col, nightCloudCol, cloudAlpha * nightAmount * fallbackW );
   }
 
