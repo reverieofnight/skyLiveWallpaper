@@ -26,14 +26,16 @@ function inlineSingleFile() {
             this.error(`无法在 index.html 中定位脚本标签：${fileName}`);
           }
           html = html.replace(tagRe, '');
-          html = html.replace('</body>', `    <script>\n${code}\n    </script>\n  </body>`);
+          // 必须用替换函数：压缩后的代码里可能出现 $& / $` 等模式，
+          // 用字符串替换会被 String.replace 当成替换模式展开，把 JS 改坏
+          html = html.replace('</body>', () => `    <script>\n${code}\n    </script>\n  </body>`);
           delete bundle[fileName];
         } else if (item.type === 'asset' && fileName.endsWith('.css')) {
           const linkRe = new RegExp(`\\s*<link[^>]*href="[^"]*${escapeRe(fileName)}"[^>]*>`);
           if (!linkRe.test(html)) {
             this.error(`无法在 index.html 中定位样式标签：${fileName}`);
           }
-          html = html.replace(linkRe, `    <style>\n${String(item.source).trim()}\n    </style>`);
+          html = html.replace(linkRe, () => `    <style>\n${String(item.source).trim()}\n    </style>`);
           delete bundle[fileName];
         } else if (item.type === 'asset') {
           // assetsInlineLimit 已设为极大值，图片 / SVG 均应内联为 data URI；若有遗漏直接报错而不是产出残缺页面
