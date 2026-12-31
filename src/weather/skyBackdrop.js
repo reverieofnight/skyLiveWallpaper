@@ -155,6 +155,18 @@ vec3 acesToneMap( vec3 x ) {
 float gnoise( vec2 p ) {
   return texture2D( u_noise, p / NOISE_CELLS ).r * 2.0 - 1.0;
 }
+// 3D 噪声：用同一张可平铺 2D 梯度噪声纹理拼出第三维（沿高度在两个切片之间插值），
+// 每次采样 2 次纹理读取，换来真正的三维结构——云顶与云底各自成形
+float gnoise3( vec3 p ) {
+  float z0 = floor( p.z );
+  float fz = fract( p.z );
+  fz = fz * fz * ( 3.0 - 2.0 * fz );
+  // 切片偏移必须随 z 连续：否则层与层之间会跳变，云会被切成一条条水平薄片
+  vec2 sliceStep = vec2( 37.0, 1.0 );
+  float n0 = gnoise( p.xy + sliceStep * z0 );
+  float n1 = gnoise( p.xy + sliceStep * ( z0 + 1.0 ) );
+  return mix( n0, n1, fz );
+}
 vec2 nextOctave( vec2 p, float drift ) {
   return vec2( p.x * 0.8 + p.y * 0.6, p.y * 0.8 - p.x * 0.6 ) * 2.08 + drift;
 }
@@ -312,161 +324,125 @@ void main() {
   float cloudField = 0.0;
   float cloudHeight = 0.0;
 
-  // ---- 高空薄云：弧形云层壳 + 宏/细多阶噪声 + 透视投影 + 自阴影 + 双叶 HG 散射 ----
+  // ---- 体积云：沿视线在云层壳（底面 → 顶面）之间步进，积分真正的三维密度场 ----
+  // 取样坐标 = ( 平面投影的水平坐标 , 采样点高出云底的真实高度 )：
+  //   水平沿用云层所在平面的投影（与旧模型同一比例，云团大小保持一致）；
+  //   竖直改用真实高度 → 近地平线处斜视路径的竖直跨度极小，
+  //   云不会被拉成一道道竖直条带（那正是"纸片感"的来源）。
   if ( direction.y > 0.0 && cloudCoverage > 0.0 ) {
     float elevation = mix( 1.0, 0.1, cloudElevation );
     float slabThickness = 0.26 * mix( 0.45, 1.0, smoothstep( 0.02, 0.20, direction.y ) );
     float shellBase = 2.0 / ( sqrt( direction.y * direction.y + 0.015 ) + direction.y );
     float shellTop = 2.0 * ( 1.0 + slabThickness ) / ( sqrt( direction.y * direction.y + 0.015 * ( 1.0 + slabThickness ) ) + direction.y );
-    float cloudScale = 0.0018;
-    // 云的风漂移速度：约 8 分钟横扫 115° 视场（高空卷云的真实量级，
-    // 原来 0.000016 约需 40 分钟，画面近乎静止）；加速预览时再乘以云层时间倍率
+    const float CELL = 600.0;        // 水平方向每单位云空间对应的噪声格数（与旧模型一致）
+    float cloudScale = 0.0018 / elevation;
+    float hFreq = cloudScale * CELL; // 每世界单位的水平噪声格数
+    // 竖直频率跟随水平频率但限制在合理区间：云层厚度只放得下约 2 格竖直噪声，
+    // 太多会把云切成水平薄片，太少云就失去体积感
+    float vFreq = clamp( hFreq * 4.0, 8.0, 16.0 );
+    // 云的风漂移速度：约 8 分钟横扫一次 115° 视场；加速预览时再乘以云层时间倍率
     float cloudSpeed = 0.000048;
-    // 云量随时间缓慢起伏：云聚（覆盖度上升、云层变厚）与云散（覆盖度下降、云层变薄）交替出现，
-    // 周期约 9~20 分钟；加速预览时随云层时间同步加快，于是能看到云成片聚拢再散开
+    // 云量随时间缓慢起伏：云聚（覆盖度上升）与云散（覆盖度下降）交替出现，周期约 9~20 分钟
     float gatherWave = clamp( 0.5 + 0.5 * sin( u_time * 0.0121 + u_season * 1.3 ) * 0.62
                                  + 0.25 * sin( u_time * 0.0052 + 0.7 ), 0.0, 1.0 );
-    // 夜间云量更多：入夜后地面辐射冷却常伴低云生成（真实的夜间天空常有云层而非空无一物），
-    // 夜间权重与「太阳沉到山脊以下」同步，过渡连续
+    // 夜间云量更多：入夜后地面辐射冷却常伴低云生成
     float nightBoost = 1.0 + 0.5 * ( 1.0 - smoothstep( -0.10, 0.03, sunDir.y ) );
     float coverage = clamp( cloudCoverage * mix( 0.5, 1.55, gatherWave ) * nightBoost, 0.0, 0.72 );
-    // 每个季节使用不同的云层相位，避免四季共用同一朵云（春季单独偏移，避开太阳旁的碎云）
+    float threshold = 0.78 - coverage * 0.55;
+    // 每个季节使用不同的云层相位，避免四季共用同一朵云
     vec2 seasonShift = vec2( u_season * 0.173, u_season * 0.117 ) + vec2( 0.13, 0.07 ) * clamp( 1.0 - u_season, 0.0, 1.0 );
-    vec2 driftUV = vec2( u_time * cloudSpeed ) + seasonShift;
-    vec2 uvBase = direction.xz * ( shellBase / elevation ) * cloudScale + driftUV;
-    vec2 uvTop = direction.xz * ( shellTop / elevation ) * cloudScale + driftUV + vec2( 0.75, 0.3 ) * cloudScale;
+    vec2 driftCells = ( vec2( u_time * cloudSpeed ) + seasonShift ) * CELL;
+    // 云场随时间缓慢形变：低频域扭曲让云团自身生灭、拉伸与断裂，而不是整块平移
+    vec2 warpUV = direction.xz * ( shellBase / elevation ) * 0.0018;
+    vec2 warpCells = vec2(
+      gnoise( warpUV * 26.0 + vec2( u_time * 0.00021, 0.0 ) ),
+      gnoise( warpUV * 26.0 + vec2( 5.2, u_time * 0.00017 ) )
+    ) * 1.6;
+    // 双叶 HG 相函数（视线与太阳的夹角）与环境光
+    float fwdInv = inversesqrt( 1.5184 - 1.44 * cosTheta );
+    float hgFwd = min( 0.4816 * fwdInv * fwdInv * fwdInv, 4.5 );
+    float backInv = inversesqrt( 1.0625 + 0.5 * cosTheta );
+    float hgBack = 0.9375 * backInv * backInv * backInv;
+    float phase = mix( hgBack, hgFwd, 0.6 );
+    vec3 sunColor = vSunE * vSunFex * mix( 0.011, 0.028, smoothstep( 0.0, 0.5, sunDir.y ) );
+    vec3 ambientScat = ( betaR * ( THREE_OVER_SIXTEENPI * 1.5 ) + betaM * ONE_OVER_FOURPI ) / ( betaR + betaMExt );
+    vec3 ambientBase = max( vec3( 0.0 ), vSunE * ambientScat * ( 1.0 - Fex ) );
+    vec3 skyAmbientTop = ambientBase * sqrt( ambientBase ) * 0.04 + vec3( 0.0, 0.0003, 0.00075 );
+    float baseAlbedo = mix( 0.42, 0.20, cloudDensity );
+    float dayFactor = max( smoothstep( -0.1, 0.02, sunDir.y ), 0.03 );
+    // 朝太阳方向的自遮蔽步长：太阳越低，云影越长（低角度阳光穿过云层时留下的长影）
+    float lightDist = min( 6.0 / max( sunDir.y, 0.12 ), 26.0 );
+    // 自遮蔽采样点沿太阳方向平移：世界单位 → 各自的噪声坐标单位
+    vec3 lightWorld = vec3( sunDir.x, sunDir.z, sunDir.y ) * lightDist;
+    vec2 lightOffXY = lightWorld.xy * hFreq;
+    float lightOffZ = lightWorld.z * vFreq;
 
-    float evolve = u_time * cloudSpeed * 200.0;
-    // 云场随时间缓慢形变：低频域扭曲让云团自身生灭、拉伸与断裂，而不是整块贴图平移
-    vec2 warpVec = vec2(
-      gnoise( uvBase * 26.0 + vec2( u_time * 0.00021, 0.0 ) ),
-      gnoise( uvBase * 26.0 + vec2( 5.2, u_time * 0.00017 ) )
-    );
-    float covEnv = coverage * ( 1.0 - coverage );
-    float minThreshold = 1.0 - min( 1.0, coverage + covEnv * 0.75 );
-
-    vec2 pBase = uvBase * 600.0 + warpVec * 1.6;
-    float macroBase = 0.55 * gnoise( pBase );
-    pBase = nextOctave( pBase, evolve );
-    macroBase = ( macroBase + 0.275 * gnoise( pBase ) ) * 0.72 + 0.5;
-
-    if ( macroBase + 0.34 > minThreshold ) {
-      float weather = covEnv > 0.005 ? vnoise( ( uvBase + uvTop ) * 75.0 + vec2( 2.1, 1.3 ) ) : 0.0;
-      float localCov = clamp( coverage + weather * covEnv * 0.65, 0.0, 1.0 );
-      float threshold = 1.0 - localCov;
-      if ( localCov > 0.005 && macroBase + 0.34 > threshold ) {
-        vec2 pTop = uvTop * 600.0 + warpVec * 1.6;
-        float macroTop = 0.55 * gnoise( pTop );
-        pTop = nextOctave( pTop, evolve );
-        macroTop = ( macroTop + 0.275 * gnoise( pTop ) ) * 0.72 + 0.5;
-        if ( max( macroBase, macroTop ) + 0.24 > threshold ) {
-          float baseHit = smoothstep( threshold - 0.12, threshold + 0.18, macroBase );
-          float slopeDiff = macroTop - macroBase;
-          float hPeak = clamp( 0.5 + 0.45 * slopeDiff / ( abs( slopeDiff ) + 0.12 ), 0.15, 0.82 );
-          float hProbe = mix( hPeak, 0.18, baseHit * 0.80 );
-          vec2 pHit = nextOctave( mix( pBase, pTop, hProbe ), evolve );
-          float n3 = gnoise( pHit );
-          pHit = nextOctave( pHit, evolve );
-          float n4 = gnoise( pHit );
-          float detailFade = smoothstep( 0.025, 0.24, direction.y );
-          float micro = 0.0;
-          float midMax = max( macroBase, macroTop ) + 0.12 * n3 + 0.06 * n4 * detailFade;
-          if ( detailFade > 0.01 && midMax + 0.10 > threshold ) {
-            pHit = nextOctave( pHit, evolve );
-            float n5 = gnoise( pHit );
-            vec2 ep = vec2( pHit.x * 0.8 + pHit.y * 0.6, pHit.y * 0.8 - pHit.x * 0.6 ) * 2.15 - evolve * 0.7;
-            float n6 = gnoise( ep );
-            float wispy = 0.65 * n5 + 0.35 * n6;
-            float billow = ( 0.66 * abs( n5 ) + 0.34 * abs( n6 ) - 0.46 ) * 1.45;
-            float bodyMask = smoothstep( threshold - 0.01, threshold + 0.15, midMax );
-            micro = mix( wispy * 0.09, billow * 0.16, bodyMask );
-          }
-          float sculpt = 0.18 * n3 + ( 0.10 * n4 + micro * 1.3 ) * detailFade;
-          float fieldBase = clamp( macroBase + sculpt * mix( 0.90, 0.60, clamp( macroBase, 0.0, 1.0 ) ), 0.0, 1.0 );
-          float fieldTop = clamp( macroTop + sculpt * mix( 1.20, 0.80, clamp( macroTop, 0.0, 1.0 ) ), 0.0, 1.0 );
-          if ( max( fieldBase, fieldTop ) > threshold ) {
-            // 竖向密度坡度：原来很窄（≈0.22），云的轮廓因此像剪纸；放宽后边缘变成柔和过渡
-            float depthNorm = max( 0.34, 1.35 - threshold * 1.20 );
-            float pathStretch = 1.0 / max( direction.y, 0.28 );
-            float stepSigma = cloudDensity * ( 32.0 / 4.0 ) * mix( 1.0, pathStretch, 0.55 );
-            float vis = 1.0;
-            float densitySum = 0.0;
-            float accumH = 0.0;
-            float accumTower = 0.0;
-            float accumField = 0.0;
-            for ( int i = 0; i < 4; i ++ ) {
-              float h = ( float( i ) + 0.5 ) * 0.25;
-              float colNoise = mix( fieldBase, fieldTop, h );
-              float colClamped = clamp( ( colNoise - threshold ) / depthNorm, 0.0, 1.0 );
-              float towerHeight = ( 2.25 * colClamped ) / ( 1.0 + 1.25 * colClamped );
-              // 云底渐入：4 步积分下原来一步就满密度 → 云底平直如剪纸
-              float baseShape = smoothstep( 0.0, 0.30, h );
-              float crownCap = smoothstep( 0.0, 0.45, towerHeight - h + 0.05 );
-              float localDensity = colClamped * ( 0.72 + 0.95 * baseShape ) * crownCap;
-              float x = localDensity * stepSigma;
-              float stepTrans = 1.0 / ( 1.0 + x + 0.5 * x * x );
-              float w = vis * ( 1.0 - stepTrans );
-              accumH += w * h;
-              accumTower += w * towerHeight;
-              accumField += w * colNoise;
-              vis *= stepTrans;
-              densitySum += localDensity;
-            }
-            float horizonFade = smoothstep( 0.0, 0.035 + 0.05 * cloudElevation, direction.y );
-            // 外轮廓软化：外层门限原本是硬等值线（云的边缘像撕下来的纸片），
-            // 改为按宏观噪声与门限的距离平滑淡入
-            float silhouette = mix( 0.40, 1.0, smoothstep( threshold - 0.18, threshold - 0.02, max( macroBase, macroTop ) ) );
-            float alpha = ( 1.0 - exp( -densitySum * stepSigma ) ) * horizonFade * silhouette;
-            cloudAlpha = alpha;
-            if ( alpha > 0.001 ) {
-              float invW = 1.0 / max( 1.0 - vis, 1e-4 );
-              float hEff = accumH * invW;
-              float towerEff = accumTower * invW;
-              float fieldEff = accumField * invW;
-              cloudField = fieldEff;   // 云层厚度：夜里决定月光能透过多少
-              cloudHeight = hEff;     // 命中高度（0 = 云底）：城镇光从下方照亮云底
-              vec2 uvHit = mix( uvBase, uvTop, hEff );
-              float sunDist = mix( 0.95, 0.50, max( 0.0, sunDir.y ) ) * ( 1.15 - 0.50 * hEff );
-              vec2 sunStep = sunDir.xz * ( ( sunDist / elevation ) * cloudScale );
-              float sunRaw = cloudShadow( uvHit + sunStep, evolve );
-              float sunColDepth = clamp( ( sunRaw - threshold ) / depthNorm, 0.0, 1.0 );
-              float sunTower = ( 2.25 * sunColDepth ) / ( 1.0 + 1.25 * sunColDepth );
-              float sunRise = max( 0.0, sunDir.y ) * 0.26;
-              float shadow3D = max( 0.0, sunTower - ( hEff + sunRise ) );
-              float slopeShadow = max( 0.0, sunRaw - fieldEff );
-              float overheadDepth = max( 0.0, towerEff - hEff );
-              // 自遮蔽强度：决定云顶受光、云底沉暗的对比，系数太小会让整片云亮度一致（贴纸感）
-              float densityExt = cloudDensity * ( 1.30 + 1.80 * cloudDensity );
-              float tau = densityExt * ( shadow3D * 3.8 + slopeShadow * 6.0 + overheadDepth * mix( 0.8, 3.0, max( 0.0, sunDir.y ) ) + sunColDepth * 0.8 );
-              float fwdInv = inversesqrt( 1.5184 - 1.44 * cosTheta );
-              float hgFwd = min( 0.4816 * fwdInv * fwdInv * fwdInv, 4.5 );
-              float backInv = inversesqrt( 1.0625 + 0.5 * cosTheta );
-              float hgBack = 0.9375 * backInv * backInv * backInv;
-              float phase = mix( hgBack, hgFwd, 0.6 );
-              float optDepth = densitySum * stepSigma;
-              float powder = mix( 1.0 - 0.36 * exp( -optDepth * 1.3 ), 1.0, max( 0.0, cosTheta ) );
-              float scatter = exp( -tau ) * phase * powder
-                + 0.46 / ( 1.0 + 0.62 * tau ) * mix( 1.0, min( phase, 1.3 ), 0.28 );
-              float dayFactor = max( smoothstep( -0.1, 0.02, sunDir.y ), 0.03 );
-              vec3 sunColor = vSunE * vSunFex * mix( 0.011, 0.028, smoothstep( 0.0, 0.5, sunDir.y ) );
-              vec3 ambientScat = ( betaR * ( THREE_OVER_SIXTEENPI * 1.5 ) + betaM * ONE_OVER_FOURPI ) / ( betaR + betaMExt );
-              vec3 ambientBase = max( vec3( 0.0 ), vSunE * ambientScat * ( 1.0 - Fex ) );
-              vec3 skyAmbientTop = ambientBase * sqrt( ambientBase ) * 0.04 + vec3( 0.0, 0.0003, 0.00075 );
-              float baseAlbedo = mix( 0.42, 0.20, cloudDensity );
-              float skyAccess = exp( -overheadDepth * ( 0.65 + 1.65 * cloudDensity ) );
-              float heightBounce = baseAlbedo + ( 1.08 - baseAlbedo ) * skyAccess * mix( 0.72, 1.0, hEff );
-              vec3 cloudColor = ( skyAmbientTop * heightBounce + sunColor * scatter ) * dayFactor;
-              float airFraction = mix( 0.35, 0.08, cloudElevation );
-              float cloudOpticalDepth = dot( betaR * sR * airFraction + betaMExt * sM * min( 1.0, airFraction * 2.5 ), vec3( 0.2126, 0.7152, 0.0722 ) );
-              float cloudTransmittance = exp( -cloudOpticalDepth );
-              vec3 aerialCloud = mix( skyInscatter, cloudColor, cloudTransmittance );
-              texColor = mix( texColor, aerialCloud, alpha );
-            }
-          }
-        }
+    // ---- 沿视线步进：分段积分云密度（Beer 定律单步消光 + 朝太阳方向的自遮蔽） ----
+    const int CLOUD_STEPS = 16;
+    float span = max( shellTop - shellBase, 1e-4 );
+    // 每像素抖动起点，消除步进条带
+    // 有序抖动（interleaved gradient noise）：比白噪声规整，步进条带与边缘颗粒都更轻
+    float jitter = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+    vec3 transmittance = vec3( 1.0 );
+    vec3 scatterAccum = vec3( 0.0 );
+    float accumH = 0.0;
+    float accumField = 0.0;
+    float densitySum = 0.0;
+    for ( int i = 0; i < CLOUD_STEPS; i ++ ) {
+      float hN = ( float( i ) + jitter ) / float( CLOUD_STEPS );
+      // 视线在云层壳里的真实行进距离（不截断）：截断会把远处射线的水平取样冻住，
+      // 只剩竖直噪声在变，于是云被拉成竖直条带
+      float t = mix( shellBase, shellTop, hN );
+      // 竖直坐标：采样点高出云底的真实高度（世界单位）
+      float hAbove = ( t - shellBase ) * direction.y;
+      // 水平取样：云层在该高度上的平面投影（随高度平移 → 云顶云底之间的视差）
+      vec2 uvCells = direction.xz * t * hFreq + driftCells + warpCells;
+      vec3 nc = vec3( uvCells, hAbove * vFreq );
+      float shape = gnoise3( nc );
+      float erode = gnoise( uvCells * 2.0 + vec2( 0.0, u_time * 0.00004 ) );
+      // 高频细节：给云团边缘加上絮状结构，避免整体糊成一团棉花
+      float billow = gnoise( uvCells * 5.3 + vec2( 11.7, u_time * 0.00007 ) );
+      float field = shape * 0.62 + erode * 0.18 + billow * 0.12 + 0.5;
+      // 竖直剖面：底部柔和渐入、顶部圆润收束（不再是平直的剪纸底）
+      float profile = smoothstep( 0.0, 0.24, hN ) * smoothstep( 1.0, 0.68, hN );
+      float dens = clamp( ( field - threshold ) * 4.5, 0.0, 1.0 ) * profile * cloudDensity * 2.6;
+      densitySum += dens;
+      if ( dens > 0.02 ) {
+        // 朝太阳方向的自遮蔽：云内阴影 → 云顶受光、云底沉暗
+        float lightField = gnoise3( nc + vec3( lightOffXY, lightOffZ ) );
+        float lightDens = clamp( ( lightField - threshold ) * 4.5, 0.0, 1.0 );
+        float lightTrans = exp( -lightDens * 2.4 );
+        // Beer-Powder：迎光面的云边缘更亮
+        float powder = mix( 1.0 - 0.34 * exp( -dens * 5.0 ), 1.0, max( 0.0, cosTheta ) );
+        vec3 lit = sunColor * ( lightTrans * phase * powder + 0.30 * phase );
+        float stepTrans = exp( -dens * ( span / float( CLOUD_STEPS ) ) * 34.0 );
+        float w = 1.0 - stepTrans;
+        scatterAccum += transmittance * w * lit;
+        transmittance *= stepTrans;
+        accumH += w * hN;
+        accumField += w * field;
       }
     }
+    float horizonFade = smoothstep( 0.0, 0.06 + 0.08 * cloudElevation, direction.y );
+    float alpha = ( 1.0 - transmittance.r ) * horizonFade;
+    cloudAlpha = alpha;
+    if ( alpha > 0.001 ) {
+      float invW = 1.0 / max( 1.0 - transmittance.r, 1e-4 );
+      cloudField = accumField * invW;   // 云层厚度：夜里决定月光能透过多少
+      cloudHeight = accumH * invW;     // 命中高度（0 = 云底）：城镇光从下方照亮云底
+      // 天空环境光被云挡住多少：厚处透光更少
+      float skyAccess = exp( -densitySum * 0.55 );
+      float heightBounce = baseAlbedo + ( 1.08 - baseAlbedo ) * skyAccess * mix( 0.72, 1.0, cloudHeight );
+      vec3 cloudColor = ( skyAmbientTop * heightBounce + scatterAccum ) * dayFactor;
+      float airFraction = mix( 0.35, 0.08, cloudElevation );
+      float cloudOpticalDepth = dot( betaR * sR * airFraction + betaMExt * sM * min( 1.0, airFraction * 2.5 ), vec3( 0.2126, 0.7152, 0.0722 ) );
+      float cloudTransmittance = exp( -cloudOpticalDepth );
+      vec3 aerialCloud = mix( skyInscatter, cloudColor, cloudTransmittance );
+      texColor = mix( texColor, aerialCloud, alpha );
+    }
   }
+
+
 
   // ---- 曝光 + ACES filmic 高光滚降 + gamma ----
   // 模拟相机自动曝光：太阳越低整体场景越暗，自动提高曝光让日落暮色保持饱满可见
@@ -525,15 +501,15 @@ void main() {
     float mFwd = inversesqrt( 1.5184 - 1.44 * cosM );
     float mBack = inversesqrt( 1.0625 + 0.5 * cosM );
     float mPhase = mix( 0.9375 * mBack * mBack * mBack, min( 0.4816 * mFwd * mFwd * mFwd, 4.5 ), 0.6 );
-    float moonScatter = 0.10 + 0.22 * min( mPhase, 1.8 );
+    float moonScatter = 0.035 + 0.20 * min( mPhase, 1.8 );
     // 月光：银蓝，近月方向前向散射更强；云顶比云底更接近月亮，穿透更多
-    vec3 moonLight = vec3( 0.60, 0.72, 1.0 ) * u_moonLight * moonScatter * 0.55
+    vec3 moonLight = vec3( 0.60, 0.72, 1.0 ) * u_moonLight * moonScatter * 0.18
       * ( 0.30 + 0.70 * cloudField ) * ( 0.55 + 0.45 * cloudHeight );
     // 城镇光污染：暖橙，从下方照亮贴地平的云底（越靠云底越亮），越靠近地平线越强
     vec3 cityLight = vec3( 1.0, 0.55, 0.30 ) * 0.22 * exp( -ridgeUp * 1.35 )
       * ( 0.20 + 0.80 * ( 1.0 - cloudHeight ) ) * ( 0.45 + 0.55 * cloudField );
     // 云体散射走的天光：云遮住身后大部分天光（气辉 / 银河背景），于是无月光处呈暗色块
-    vec3 skyGlow = fallback * 0.72;
+    vec3 skyGlow = fallback * 0.62;
     // 云的厚薄决定自身明暗：厚处挡掉更多天光、反射也更少，避免整片云成为一块平涂色板
     float bodyShade = mix( 0.62, 1.0, cloudField );
     vec3 nightCloudCol = skyGlow + ( moonLight + cityLight ) * bodyShade;
