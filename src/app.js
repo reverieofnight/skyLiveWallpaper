@@ -416,8 +416,9 @@ function frame() {
     pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
     latitude: state.latitude,
     siderealTime: localSiderealTime(date, state.longitude),
-    // 星光总增益：星等 → 辐亮度的换算常数
-    starGain: 0.0052,
+    // 星光总增益：星等 → 辐亮度的换算常数。
+    // 无月夜里的暗星只有肉眼极限附近，再高一点才接得住 6 等星
+    starGain: 0.0075,
     time: (date.getTime() % 100000) / 1000,
     camHeight: 0.06,
     sunDir: toDirection(sun.alt, sun.az),

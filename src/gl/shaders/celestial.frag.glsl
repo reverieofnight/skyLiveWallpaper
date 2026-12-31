@@ -80,7 +80,7 @@ void main() {
     // 云絮结构：多倍频噪声，避免出现块状噪点
     float clouds = 0.40 + 0.80 * fbm3(rd * 6.5, 4);
     float milkyWay = band * (0.30 + 1.05 * bulge) * clouds * (1.0 - 0.72 * dustLane);
-    milkyWayColor = vec3(0.93, 0.95, 1.0) * milkyWay * 1.4e-4;
+    milkyWayColor = vec3(0.93, 0.95, 1.0) * milkyWay * 2.2e-4;
   }
 
   // ---- 太阳盘 ----
