@@ -9,9 +9,9 @@ import {
   DEFAULT_LONGITUDE,
 } from './weather/daylight.js';
 import { SEASON_INDEX, resolveAutoSeason } from './weather/season.js';
-import { FOREGROUND_SKY_SCALE, getSunScreenRadius } from './weather/skyView.js';
+import { FOREGROUND_SKY_SCALE, getSunScreenRadius, getDefaultSkyYaw } from './weather/skyView.js';
 import { buildRidgeProfile, sampleRidgeAt, sampleForegroundOcclusion } from './weather/ridgeProfile.js';
-import { getSunEquatorial } from './weather/ephemeris.js';
+import { getSunEquatorial, signedDegrees } from './weather/ephemeris.js';
 import { createDebugButton, createDebugPanel, isDevDebugDefault } from './debugPanel.js';
 
 // 与 Wallpaper Engine project.json 对应的属性默认值
@@ -361,7 +361,18 @@ function applyRendererState(sceneDate = null) {
   // 亮度按场景日光系数衰减（夜间为 0，由月亮星空接管）
   renderer.setBrightness(s.daylight.factor * 100);
   // 实时物理天空始终铺在画布底层
-  renderer.setSky({ enabled: true, sunAlt: s.sun.apparentAlt, sunAzOff: s.sun.azOffset });
+  // 月亮方位与太阳用同一套约定（相对视窗朝向的偏移），夜间云层据此接受月光方向；
+  // 月光强度 = 照面率 × 大气消光 × 是否在地平线以上，月亮落下后云只剩城镇光
+  const moonAzOff = signedDegrees(s.moon.az - getDefaultSkyYaw(currentLocation.latitude));
+  const moonLight = s.moon.aboveHorizon ? clamp(s.moon.illumination * s.moon.visibility, 0, 1) : 0;
+  renderer.setSky({
+    enabled: true,
+    sunAlt: s.sun.apparentAlt,
+    sunAzOff: s.sun.azOffset,
+    moonAlt: s.moon.apparentAlt,
+    moonAzOff,
+    moonLight,
+  });
 
   // 天体投影地平线对齐前景剪影最高山脊，画布上方的 #foreground 剪影层遮挡落到山体 / 湖面后的天体；
   // 前景亮度随日光系数平滑变化（夜间自动压暗，与实时夜空协调）

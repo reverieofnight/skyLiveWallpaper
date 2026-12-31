@@ -94,6 +94,9 @@ precision mediump float;
 #endif
 varying vec2 v_uv;
 uniform vec2 u_res;        // 画布像素尺寸
+uniform float u_moonAlt;   // 月亮视高度角（度）
+uniform float u_moonAzOff; // 月亮方位角相对视窗朝向的偏移（度，右为正）
+uniform float u_moonLight; // 月光强度 0~1（照面率 × 大气消光 × 是否在地平线以上）
 uniform float u_sunAlt;    // 太阳视高度角（度）
 uniform float u_sunAzOff;  // 太阳方位角相对视窗朝向的偏移（度，右为正）
 uniform float u_season;    // 0 春，1 夏，2 秋，3 冬
@@ -203,6 +206,11 @@ void main() {
   vec3 sunDir = normalize( vec3( cos( sa ) * sin( dAz ), sin( sa ), cos( sa ) * cos( dAz ) ) );
   float cosAng = dot( dir, sunDir );
 
+  // 月亮方向（相机坐标系：右 / 天顶 / 前）：夜间云层靠月光与城镇光污染照亮
+  float ma = radians( u_moonAlt );
+  float mAz = radians( u_moonAzOff );
+  vec3 moonDir = normalize( vec3( cos( ma ) * sin( mAz ), sin( ma ), cos( ma ) * cos( mAz ) ) );
+
   // ---- 季节参数：浑浊度 / 瑞利强度 / Mie 系数 / 云量 ----
   float turbidity;
   float rayleigh;
@@ -298,6 +306,11 @@ void main() {
   float bloom = exp( -pow( max( 0.0, 1.0 - cpos ) * 90.0, 2.0 ) );
   skyInscatter += vec3( 1.0, 0.96, 0.90 ) * bloom * u_sunVis * min( vSunE * 0.0022, 2.4 ) * smoothstep( -8.0, 2.0, u_sunAlt );
   vec3 texColor = skyInscatter + L0 * 0.04 + sundiscColor;
+  // 夜间云层：太阳落到地平线以下后物理天空被暮色 / 夜空渐变整体替换，白天那片云随之消失；
+  // 这里保留云的形状与厚度（alpha / 厚度 / 命中高度），供夜晚用月光与城镇光污染重新照亮
+  float cloudAlpha = 0.0;
+  float cloudField = 0.0;
+  float cloudHeight = 0.0;
 
   // ---- 高空薄云：弧形云层壳 + 宏/细多阶噪声 + 透视投影 + 自阴影 + 双叶 HG 散射 ----
   if ( direction.y > 0.0 && cloudCoverage > 0.0 ) {
@@ -313,7 +326,10 @@ void main() {
     // 周期约 9~20 分钟；加速预览时随云层时间同步加快，于是能看到云成片聚拢再散开
     float gatherWave = clamp( 0.5 + 0.5 * sin( u_time * 0.0121 + u_season * 1.3 ) * 0.62
                                  + 0.25 * sin( u_time * 0.0052 + 0.7 ), 0.0, 1.0 );
-    float coverage = clamp( cloudCoverage * mix( 0.5, 1.55, gatherWave ), 0.0, 0.72 );
+    // 夜间云量更多：入夜后地面辐射冷却常伴低云生成（真实的夜间天空常有云层而非空无一物），
+    // 夜间权重与「太阳沉到山脊以下」同步，过渡连续
+    float nightBoost = 1.0 + 0.5 * ( 1.0 - smoothstep( -0.10, 0.03, sunDir.y ) );
+    float coverage = clamp( cloudCoverage * mix( 0.5, 1.55, gatherWave ) * nightBoost, 0.0, 0.72 );
     // 每个季节使用不同的云层相位，避免四季共用同一朵云（春季单独偏移，避开太阳旁的碎云）
     vec2 seasonShift = vec2( u_season * 0.173, u_season * 0.117 ) + vec2( 0.13, 0.07 ) * clamp( 1.0 - u_season, 0.0, 1.0 );
     vec2 driftUV = vec2( u_time * cloudSpeed ) + seasonShift;
@@ -396,11 +412,14 @@ void main() {
             }
             float horizonFade = smoothstep( 0.0, 0.035 + 0.05 * cloudElevation, direction.y );
             float alpha = ( 1.0 - exp( -densitySum * stepSigma ) ) * horizonFade;
+            cloudAlpha = alpha;
             if ( alpha > 0.001 ) {
               float invW = 1.0 / max( 1.0 - vis, 1e-4 );
               float hEff = accumH * invW;
               float towerEff = accumTower * invW;
               float fieldEff = accumField * invW;
+              cloudField = fieldEff;   // 云层厚度：夜里决定月光能透过多少
+              cloudHeight = hEff;     // 命中高度（0 = 云底）：城镇光从下方照亮云底
               vec2 uvHit = mix( uvBase, uvTop, hEff );
               float sunDist = mix( 0.95, 0.50, max( 0.0, sunDir.y ) ) * ( 1.15 - 0.50 * hEff );
               vec2 sunStep = sunDir.xz * ( ( sunDist / elevation ) * cloudScale );
@@ -487,6 +506,28 @@ void main() {
   float physW = smoothstep( -10.0, 2.5, altDeg );
   vec3 col = mix( fallback, phys, physW );
 
+  // ---- 夜间云层 ----
+  // 太阳落到地平线以下后，物理天空整体被暮色 / 夜空渐变替换，白天那片云随之消失。
+  // 这里把云的形状与厚度接回来，用两种真实的夜间光源照亮：
+  //   · 月光（银蓝）：近月方向前向散射更强，云越厚透光越少；
+  //   · 城镇光污染（暖橙）：从下方照亮贴地平的云底，越靠近地平线越强。
+  // 同时云会挡住身后的天光（气辉 / 银河背景），于是没有月光的云呈暗色块。
+  float nightAmount = 1.0 - smoothstep( -0.10, 0.03, sunDir.y );
+  float fallbackW = 1.0 - physW;
+  if ( cloudAlpha > 0.001 && nightAmount > 0.001 && fallbackW > 0.001 ) {
+    float cosM = dot( direction, moonDir );
+    float mFwd = inversesqrt( 1.5184 - 1.44 * cosM );
+    float mBack = inversesqrt( 1.0625 + 0.5 * cosM );
+    float mPhase = mix( 0.9375 * mBack * mBack * mBack, min( 0.4816 * mFwd * mFwd * mFwd, 4.5 ), 0.6 );
+    float moonScatter = 0.10 + 0.22 * min( mPhase, 1.8 );
+    vec3 moonLight = vec3( 0.60, 0.72, 1.0 ) * u_moonLight * moonScatter * 0.55 * ( 0.30 + 0.70 * cloudField );
+    vec3 cityLight = vec3( 1.0, 0.47, 0.21 ) * 0.18 * exp( -ridgeUp * 1.35 ) * ( 0.25 + 0.75 * ( 1.0 - cloudHeight ) );
+    // 云体散射走的天光：云遮住身后大部分天光（气辉 / 银河背景），于是无月光处呈暗色块
+    vec3 skyGlow = fallback * 0.72;
+    vec3 nightCloudCol = skyGlow + moonLight + cityLight;
+    col = mix( col, nightCloudCol, cloudAlpha * nightAmount * fallbackW );
+  }
+
   // 8 位量化抖动
   float dither = ( fract( sin( dot( gl_FragCoord.xy, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ) - 0.5 ) * 1.3 / 255.0;
   col = clamp( col + dither, 0.0, 1.0 );
@@ -548,6 +589,9 @@ export function createSkyBackdropLayer(gl, bindAttribs) {
   gl.generateMipmap(gl.TEXTURE_2D);
 
   const uRes = gl.getUniformLocation(program, 'u_res');
+  const uMoonAlt = gl.getUniformLocation(program, 'u_moonAlt');
+  const uMoonAzOff = gl.getUniformLocation(program, 'u_moonAzOff');
+  const uMoonLight = gl.getUniformLocation(program, 'u_moonLight');
   const uSunAlt = gl.getUniformLocation(program, 'u_sunAlt');
   const uSunAzOff = gl.getUniformLocation(program, 'u_sunAzOff');
   const uSeason = gl.getUniformLocation(program, 'u_season');
@@ -567,7 +611,7 @@ export function createSkyBackdropLayer(gl, bindAttribs) {
     pxHeight = Math.max(1, height);
   }
 
-  function render({ sunAlt = -90, sunAzOff = 0, season = 0, time = 0, sunVis = 1, bright = 1, yBase = 0, yScale = 1, ridgeTex = null } = {}) {
+  function render({ sunAlt = -90, sunAzOff = 0, moonAlt = -90, moonAzOff = 0, moonLight = 0, season = 0, time = 0, sunVis = 1, bright = 1, yBase = 0, yScale = 1, ridgeTex = null } = {}) {
     gl.useProgram(program);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, noiseTex);
@@ -580,6 +624,9 @@ export function createSkyBackdropLayer(gl, bindAttribs) {
     bindAttribs([{ location: aPos, buffer, size: 2 }]);
     gl.uniform2f(uRes, pxWidth, pxHeight);
     gl.uniform1f(uSunAlt, sunAlt);
+    gl.uniform1f(uMoonAlt, moonAlt);
+    gl.uniform1f(uMoonAzOff, moonAzOff);
+    gl.uniform1f(uMoonLight, moonLight);
     gl.uniform1f(uSunAzOff, sunAzOff);
     gl.uniform1f(uSeason, season);
     gl.uniform1f(uTime, time);

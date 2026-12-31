@@ -111,6 +111,10 @@ export function createWeatherRenderer({ canvas, onContextRestored }) {
   let skyEnabled = false;
   let skySunAlt = -90;
   let skySunAzOff = 0;
+  // 月亮位置与月光强度：夜间云层靠它照亮（前景山脊遮挡不影响云，只影响月亮本体）
+  let skyMoonAlt = -90;
+  let skyMoonAzOff = 0;
+  let skyMoonLight = 0;
 
   // 太阳在画面中的显隐（日出淡入 / 夜间淡出，与主项目相同的 800ms 平滑过渡），同时作为天空着色器的 u_sunVis
   const SUN_BLEND_MS = 800;
@@ -177,6 +181,11 @@ export function createWeatherRenderer({ canvas, onContextRestored }) {
     const azOff = Number(params.sunAzOff);
     if (Number.isFinite(alt)) skySunAlt = alt;
     if (Number.isFinite(azOff)) skySunAzOff = azOff;
+    const mAlt = Number(params.moonAlt);
+    const mAzOff = Number(params.moonAzOff);
+    if (Number.isFinite(mAlt)) skyMoonAlt = mAlt;
+    if (Number.isFinite(mAzOff)) skyMoonAzOff = mAzOff;
+    if (Number.isFinite(Number(params.moonLight))) skyMoonLight = clamp(Number(params.moonLight), 0, 1);
   }
 
   function drawSky(width, height) {
@@ -185,6 +194,9 @@ export function createWeatherRenderer({ canvas, onContextRestored }) {
     skyLayer.render({
       sunAlt: skySunAlt,
       sunAzOff: skySunAzOff,
+      moonAlt: skyMoonAlt,
+      moonAzOff: skyMoonAzOff,
+      moonLight: skyMoonLight,
       season,
       time: cloudTime,
       sunVis: sunVisible,
