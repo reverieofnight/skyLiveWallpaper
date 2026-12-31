@@ -3,7 +3,7 @@
 import { createRenderer } from './gl/renderer.js';
 import { sunPosition, moonPosition, localSiderealTime } from './astro/ephemeris.js';
 import { createWeBridge } from './we.js';
-import { createDebugPanel } from './debugPanel.js';
+import { createDebugPanel, showShortcutHint } from './debugPanel.js';
 
 const DEFAULT_LATITUDE = 35;
 const DEFAULT_LONGITUDE = 120;
@@ -78,7 +78,10 @@ const state = {
 const CLOUD_THICKNESS = 1.8;
 
 // 调试通道：0 全部，1 银河，2 太阳，3 月亮
+// 注意：它只切换渲染通道，与调试面板的显隐是两件事
 const debugChannel = numberParam('debug', 0);
+// 调试面板显隐：浏览器里唯一的入口是 D 键，URL 参数可以一步打开
+const panelVisible = numberParam('panel', 0) !== 0;
 // 云层调试通道：0 正常，1 密度场，2 噪声体切片
 const cloudDebugChannel = numberParam('cloudDebug', 0);
 // 曝光覆盖（调试用）：>0 时直接使用该值，便于标定自动曝光曲线
@@ -108,7 +111,8 @@ const weValues = {
   // 若在这里写死，URL 里的 yaw / scale 就会被静默覆盖
   viewYaw: numberParam('yaw', 180),
   viewScale: numberParam('scale', 1.15),
-  debug: debugChannel !== 0,
+  // WE 的「显示调试面板」开关；浏览器里则由 ?panel=1 决定
+  debug: panelVisible,
 };
 
 let weFps = 30;
@@ -310,24 +314,75 @@ let lastSun = { alt: 0, az: 0 };
 let lastMoon = { alt: 0, az: 0, illuminated: 0 };
 let currentExposure = DAY_EXPOSURE;
 
+// 在当天的时间轴上找太阳高度角穿过目标值的时刻。
+// descending 为 true 取下降沿（日落方向），false 取上升沿。
+// 太阳位置每天都在变，写死钟点的预设换个季节就名不副实：
+// 19:20 在六月的华北是黄昏，在十二月的华北太阳已经落到地平线下 28°。
+function findSunAltitudeTime(targetAlt, descending) {
+  const base = new Date();
+  base.setHours(0, 0, 0, 0);
+  const stepMs = 4 * 60 * 1000;
+  let prevAlt = null;
+  let prevT = 0;
+  for (let i = 0; i <= 360; i++) {
+    const t = base.getTime() + i * stepMs;
+    const alt = sunPosition(new Date(t), state.latitude, state.longitude).alt;
+    if (prevAlt !== null) {
+      const a = prevAlt - targetAlt;
+      const b = alt - targetAlt;
+      if (a === 0 || (a < 0) !== (b < 0)) {
+        const rising = b > a;
+        if (rising !== descending) {
+          const f = a === b ? 0 : a / (a - b);
+          return new Date(prevT + f * (t - prevT));
+        }
+      }
+    }
+    prevAlt = alt;
+    prevT = t;
+  }
+  return null;
+}
+
+// 当天太阳高度角最大的时刻（当地真太阳时正午）
+function findSolarNoon() {
+  const base = new Date();
+  base.setHours(0, 0, 0, 0);
+  const stepMs = 4 * 60 * 1000;
+  let best = null;
+  let bestAlt = -Infinity;
+  for (let i = 0; i <= 360; i++) {
+    const t = base.getTime() + i * stepMs;
+    const alt = sunPosition(new Date(t), state.latitude, state.longitude).alt;
+    if (alt > bestAlt) {
+      bestAlt = alt;
+      best = new Date(t);
+    }
+  }
+  return best;
+}
+
 // 预设场景：切换场景时刻并暂停时钟
+// 三个预设都按太阳高度角定义，与季节和纬度无关：
+// 白天 = 当天太阳最高点；暮色 = 日落后太阳高度角 -2°（民用暮光）；
+// 深夜 = 太阳高度角 -18°（天文暮光结束，天完全黑下来）
 function applyPreset(preset) {
-  const now = new Date();
+  let when = null;
+  if (preset === 'day') when = findSolarNoon();
+  else if (preset === 'dusk') when = findSunAltitudeTime(-2, true);
+  else if (preset === 'night') when = findSunAltitudeTime(-18, true);
+  if (!when) return;
   const pad = (v) => String(v).padStart(2, '0');
-  const stamp = (y, m, d, hh, mm) => y + '-' + pad(m) + '-' + pad(d) + ' ' + pad(hh) + ':' + pad(mm);
-  let text = null;
-  if (preset === 'day') text = stamp(now.getFullYear(), now.getMonth() + 1, now.getDate(), 12, 0);
-  else if (preset === 'dusk') text = stamp(now.getFullYear(), now.getMonth() + 1, now.getDate(), 19, 20);
-  else if (preset === 'night') text = stamp(now.getFullYear(), now.getMonth() + 1, now.getDate(), 22, 0);
-  if (!text) return;
-  const [datePart, timePart] = text.split(' ');
   weValues.flowMode = 'fixed';
-  weValues.date = datePart;
-  weValues.effectTime = timePart;
+  weValues.date = when.getFullYear() + '-' + pad(when.getMonth() + 1) + '-' + pad(when.getDate());
+  weValues.effectTime = pad(when.getHours()) + ':' + pad(when.getMinutes());
   applySceneClock();
 }
 
 if (weValues.debug && debugPanel) debugPanel.setVisible(true);
+// 浏览器里没有 WE 属性面板，调试台只能靠键盘唤出：给一条会自动淡出的提示，
+// 否则用户根本不知道有调试台这回事
+if (!bridge.detected() && !panelVisible) showShortcutHint();
 // 面板滑块初值与当前场景对齐（URL 参数或 WE 属性都可能改过视窗参数）
 if (debugPanel) {
   debugPanel.setValue('viewYaw', weValues.viewYaw);
@@ -417,8 +472,9 @@ function frame() {
     latitude: state.latitude,
     siderealTime: localSiderealTime(date, state.longitude),
     // 星光总增益：星等 → 辐亮度的换算常数。
-    // 无月夜里的暗星只有肉眼极限附近，再高一点才接得住 6 等星
-    starGain: 0.0075,
+    // 无月夜里的暗星只有肉眼极限附近，夜天光抬高后需要更高的增益
+    // 才能让 6 等星仍然从夜空背景里跳出来
+    starGain: 0.011,
     time: (date.getTime() % 100000) / 1000,
     camHeight: 0.06,
     sunDir: toDirection(sun.alt, sun.az),
@@ -482,6 +538,8 @@ function frame() {
     moonSkyIrradiance: moonSkyIrradiance,
     moonDiscRadiance: moonDiscRadiance,
     sceneMs: date.getTime(),
+    debugChannel: debugChannel,
+    panelVisible: debugPanel ? debugPanel.isVisible() : false,
   };
   if (window.__sampleRequest) {
     window.__sampleResult = renderer.samplePixels(window.__sampleRequest);

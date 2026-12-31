@@ -89,11 +89,16 @@ void main() {
     }
   }
 
-  // 夜天光：气辉 + 银河背景的散射，即使无月无日天空也不是纯黑
-  // 数值按辐亮度量纲给：夜天曝光量级在数百，0.006 这样的值会被推成灰白
+  // 夜天光：即使无月无日，天空也不是纯黑。
+  // 气辉层（约 90 km 高度的发光层）加上积分星光，暗夜天空亮度约 20 mag/arcsec²，
+  // 折算成辐亮度是 1e-5 W/m²/sr 量级。夜间曝光量级在数百，
+  // 这个值必须比白天天空小六个数量级，再大一点就会被推成灰白。
   float nightFactor = 1.0 - smoothstep(-0.16, 0.02, u_sunDir.y);
-  vec3 airglow = vec3(2.5e-6, 3.6e-6, 6.0e-6) * nightFactor;
-  radiance += airglow * (1.0 - transmittance);
+  // 气辉是薄层发射体，逐单位立体角的亮度基本与高度角无关
+  // （路径变长被投影面积的收缩抵消），只在地平线附近因消光与散射进来的杂散光略亮
+  float horizonLift = 1.0 + 0.35 * (1.0 - smoothstep(-0.02, 0.30, rd.y));
+  vec3 airglow = vec3(6.5e-6, 9.2e-6, 1.45e-5) * nightFactor * horizonLift;
+  radiance += airglow;
 
   // 地平线以下不再积分大气（地面会挡住视线）
   if (rd.y < 0.0) radiance *= smoothstep(-0.12, 0.02, rd.y);

@@ -62,6 +62,29 @@ const STYLE_TEXT = [
   '.sky-debug__presets button { flex: 1; padding: 4px 0; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 4px; color: #cdd7e6; font: inherit; cursor: pointer; }',
   '.sky-debug__presets button:hover { background: rgba(255, 255, 255, 0.13); }',
   '.sky-debug__hint { margin-top: 8px; color: #6b7a90; font-size: 11px; }',
+  // 启动提示：浏览器里没有 WE 的属性面板，调试台唯一的入口是键盘快捷键，
+  // 没有提示用户根本不会知道有调试台。纯 CSS 动画淡出，不需要计时器。
+  '.sky-hint {',
+  '  position: fixed;',
+  '  left: 14px;',
+  '  bottom: 14px;',
+  '  z-index: 9998;',
+  '  padding: 6px 10px;',
+  '  border: 1px solid rgba(255, 255, 255, 0.14);',
+  '  border-radius: 6px;',
+  '  background: rgba(9, 11, 16, 0.72);',
+  '  color: #9fb3d1;',
+  '  font: 11px/1.5 Consolas, "Cascadia Mono", "Courier New", monospace;',
+  '  letter-spacing: 0.04em;',
+  '  pointer-events: none;',
+  '  animation: sky-hint-fade 9s ease forwards;',
+  '}',
+  '@keyframes sky-hint-fade {',
+  '  0% { opacity: 0; }',
+  '  4% { opacity: 1; }',
+  '  76% { opacity: 1; }',
+  '  100% { opacity: 0; }',
+  '}',
 ].join('\n');
 
 function ensureStyle() {
@@ -90,6 +113,22 @@ function isTypingTarget(target) {
   const tag = target.tagName.toUpperCase();
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
   return target.isContentEditable === true;
+}
+
+// 启动提示：把"调试台怎么打开"直接告诉用户。
+// 浏览器里没有 Wallpaper Engine 的属性面板，调试台唯一的入口是 D 键，
+// 没有这条提示，用户只会看到一片天空，完全不知道调试台存在。
+export function showShortcutHint(text) {
+  if (typeof document === 'undefined') return null;
+  ensureStyle();
+  const node = document.createElement('div');
+  node.className = 'sky-hint';
+  node.textContent = text || '调试台：按 D 打开 / 关闭 · 1 / 2 / 3 切换白天 / 暮色 / 深夜';
+  node.addEventListener('animationend', () => node.remove());
+  const parent = document.body || document.documentElement;
+  if (!parent) return null;
+  parent.appendChild(node);
+  return node;
 }
 
 export function createDebugPanel(options) {
