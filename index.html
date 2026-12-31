@@ -37,6 +37,14 @@
             <stop offset="0.5" stop-color="#ffe0bd" stop-opacity="0.28"/>
             <stop offset="1" stop-color="#d7c8b6" stop-opacity="0"/>
           </linearGradient>
+          <clipPath id="farRidgeClip">
+            <path d="M0 706 C150 672 280 622 430 652 C565 679 660 712 780 701 C930 688 1030 638 1180 668 C1320 696 1450 738 1600 724 C1725 712 1830 690 1920 706 L1920 900 L0 900 Z"/>
+          </clipPath>
+          <linearGradient id="farHaze" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" style="stop-color: var(--fg-haze-color, #dce8f6)" stop-opacity="0.9"/>
+            <stop offset="0.4" style="stop-color: var(--fg-haze-color, #dce8f6)" stop-opacity="0.38"/>
+            <stop offset="1" style="stop-color: var(--fg-haze-color, #dce8f6)" stop-opacity="0"/>
+          </linearGradient>
           <radialGradient id="vignette" cx="0.5" cy="0.48" r="0.75">
             <stop offset="0.55" stop-color="#000000" stop-opacity="0"/>
             <stop offset="1" stop-color="#050d1a" stop-opacity="0.42"/>
@@ -51,10 +59,18 @@
 
         <!-- 远山 -->
         <path d="M0 706 C150 672 280 622 430 652 C565 679 660 712 780 701 C930 688 1030 638 1180 668 C1320 696 1450 738 1600 724 C1725 712 1830 690 1920 706 L1920 900 L0 900 Z" fill="url(#farRidge)"/>
-        <!-- 受光山脊轮廓光：颜色与强度随日月方位和高度变化 -->
+        <!-- 远山的大气透视：山顶被天空的雾洗淡，避免山脊与天空之间出现生硬的贴纸边 -->
+        <g clip-path="url(#farRidgeClip)" style="mix-blend-mode: screen">
+          <rect x="0" y="596" width="1920" height="190" fill="url(#farHaze)" style="opacity: var(--fg-haze-alpha, 0)"/>
+        </g>
+        <!-- 受光山脊轮廓光：颜色与强度随日月方位和高度变化；左右两组分别对应太阳在西（右侧）与在东（左侧） -->
         <g class="fg-rim" style="opacity: var(--fg-rim-alpha, 0); stroke: var(--fg-glint-color, #ffe3bf)">
           <path d="M1180 668 C1320 696 1450 738 1600 724 C1725 712 1830 690 1920 706" fill="none" stroke-width="2.5" opacity="0.45"/>
           <path d="M1420 748 C1600 755 1760 796 1920 774" fill="none" stroke-width="2" opacity="0.32"/>
+        </g>
+        <g class="fg-rim-left" style="opacity: var(--fg-rim-left-alpha, 0); stroke: var(--fg-glint-color, #ffe3bf)">
+          <path d="M0 706 C150 672 280 622 430 652 C565 679 660 712 780 701" fill="none" stroke-width="2.5" opacity="0.45"/>
+          <path d="M0 792 C170 766 310 714 470 742" fill="none" stroke-width="2" opacity="0.32"/>
         </g>
 
         <!-- 山间薄雾 -->

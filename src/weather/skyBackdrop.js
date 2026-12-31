@@ -290,9 +290,13 @@ void main() {
   vec3 skyInscatter = Lin * 0.04 + vec3( 0.0, 0.0003, 0.00075 );
   // 镜头/大气前向眩光：让过曝太阳周围形成柔和的泛光过渡（与 Mie 散射叠加，低空收敛）
   float cpos = max( cosAng, 0.0 );
-  float glare = 0.18 * pow( cpos, 18.0 ) + 0.05 * pow( cpos, 5.0 );
+  // 眩光收紧成紧凑的近太阳辉光：原来的宽瓣（cos^5，半宽约 60°）会把三分之一天空糊成白纱
+  float glare = 0.16 * pow( cpos, 42.0 ) + 0.035 * pow( cpos, 9.0 );
   // 眩光跟随日盘沉入山脊：日盘在地平线以下仍露在山脊上时，周围辉光不应先于日盘消失
   skyInscatter += vec3( 1.0, 0.965, 0.90 ) * glare * u_sunVis * smoothstep( -10.0, 1.0, u_sunAlt );
+  // 日盘周围的大气光晕：托住日盘边缘，避免出现"硬边白片贴在天上"
+  float bloom = exp( -pow( max( 0.0, 1.0 - cpos ) * 90.0, 2.0 ) );
+  skyInscatter += vec3( 1.0, 0.96, 0.90 ) * bloom * u_sunVis * min( vSunE * 0.0022, 2.4 ) * smoothstep( -8.0, 2.0, u_sunAlt );
   vec3 texColor = skyInscatter + L0 * 0.04 + sundiscColor;
 
   // ---- 高空薄云：弧形云层壳 + 宏/细多阶噪声 + 透视投影 + 自阴影 + 双叶 HG 散射 ----
@@ -301,8 +305,15 @@ void main() {
     float slabThickness = 0.26 * mix( 0.45, 1.0, smoothstep( 0.02, 0.20, direction.y ) );
     float shellBase = 2.0 / ( sqrt( direction.y * direction.y + 0.015 ) + direction.y );
     float shellTop = 2.0 * ( 1.0 + slabThickness ) / ( sqrt( direction.y * direction.y + 0.015 * ( 1.0 + slabThickness ) ) + direction.y );
-    float cloudScale = 0.00072;
-    float cloudSpeed = 0.000016;
+    float cloudScale = 0.0018;
+    // 云的风漂移速度：约 8 分钟横扫 115° 视场（高空卷云的真实量级，
+    // 原来 0.000016 约需 40 分钟，画面近乎静止）；加速预览时再乘以云层时间倍率
+    float cloudSpeed = 0.000048;
+    // 云量随时间缓慢起伏：云聚（覆盖度上升、云层变厚）与云散（覆盖度下降、云层变薄）交替出现，
+    // 周期约 9~20 分钟；加速预览时随云层时间同步加快，于是能看到云成片聚拢再散开
+    float gatherWave = clamp( 0.5 + 0.5 * sin( u_time * 0.0121 + u_season * 1.3 ) * 0.62
+                                 + 0.25 * sin( u_time * 0.0052 + 0.7 ), 0.0, 1.0 );
+    float coverage = clamp( cloudCoverage * mix( 0.5, 1.55, gatherWave ), 0.0, 0.72 );
     // 每个季节使用不同的云层相位，避免四季共用同一朵云（春季单独偏移，避开太阳旁的碎云）
     vec2 seasonShift = vec2( u_season * 0.173, u_season * 0.117 ) + vec2( 0.13, 0.07 ) * clamp( 1.0 - u_season, 0.0, 1.0 );
     vec2 driftUV = vec2( u_time * cloudSpeed ) + seasonShift;
@@ -310,20 +321,25 @@ void main() {
     vec2 uvTop = direction.xz * ( shellTop / elevation ) * cloudScale + driftUV + vec2( 0.75, 0.3 ) * cloudScale;
 
     float evolve = u_time * cloudSpeed * 200.0;
-    float covEnv = cloudCoverage * ( 1.0 - cloudCoverage );
-    float minThreshold = 1.0 - min( 1.0, cloudCoverage + covEnv * 0.75 );
+    // 云场随时间缓慢形变：低频域扭曲让云团自身生灭、拉伸与断裂，而不是整块贴图平移
+    vec2 warpVec = vec2(
+      gnoise( uvBase * 26.0 + vec2( u_time * 0.00021, 0.0 ) ),
+      gnoise( uvBase * 26.0 + vec2( 5.2, u_time * 0.00017 ) )
+    );
+    float covEnv = coverage * ( 1.0 - coverage );
+    float minThreshold = 1.0 - min( 1.0, coverage + covEnv * 0.75 );
 
-    vec2 pBase = uvBase * 600.0;
+    vec2 pBase = uvBase * 600.0 + warpVec * 1.6;
     float macroBase = 0.55 * gnoise( pBase );
     pBase = nextOctave( pBase, evolve );
     macroBase = ( macroBase + 0.275 * gnoise( pBase ) ) * 0.72 + 0.5;
 
     if ( macroBase + 0.34 > minThreshold ) {
       float weather = covEnv > 0.005 ? vnoise( ( uvBase + uvTop ) * 75.0 + vec2( 2.1, 1.3 ) ) : 0.0;
-      float localCov = clamp( cloudCoverage + weather * covEnv * 0.65, 0.0, 1.0 );
+      float localCov = clamp( coverage + weather * covEnv * 0.65, 0.0, 1.0 );
       float threshold = 1.0 - localCov;
       if ( localCov > 0.005 && macroBase + 0.34 > threshold ) {
-        vec2 pTop = uvTop * 600.0;
+        vec2 pTop = uvTop * 600.0 + warpVec * 1.6;
         float macroTop = 0.55 * gnoise( pTop );
         pTop = nextOctave( pTop, evolve );
         macroTop = ( macroTop + 0.275 * gnoise( pTop ) ) * 0.72 + 0.5;
@@ -378,7 +394,7 @@ void main() {
               vis *= stepTrans;
               densitySum += localDensity;
             }
-            float horizonFade = smoothstep( 0.0, 0.015 + 0.03 * cloudElevation, direction.y );
+            float horizonFade = smoothstep( 0.0, 0.035 + 0.05 * cloudElevation, direction.y );
             float alpha = ( 1.0 - exp( -densitySum * stepSigma ) ) * horizonFade;
             if ( alpha > 0.001 ) {
               float invW = 1.0 / max( 1.0 - vis, 1e-4 );
@@ -442,6 +458,8 @@ void main() {
   float twiT = smoothstep( -12.0, 0.0, altDeg );
   float grad = smoothstep( 0.0, 0.90, pow( ridgeUp, 0.62 ) );
   vec3 nightSky = mix( vec3( 0.020, 0.030, 0.060 ), vec3( 0.003, 0.006, 0.016 ), grad );
+  // 夜天光：地平线附近的大气辉光（气辉与远方光污染），真实夜空并非纯黑
+  nightSky += vec3( 0.013, 0.017, 0.024 ) * exp( -ridgeUp * 2.4 );
   vec3 twiHorizon = mix( vec3( 0.075, 0.105, 0.225 ), vec3( 0.440, 0.540, 0.740 ), twiT );
   vec3 twiZenith = mix( vec3( 0.012, 0.028, 0.085 ), vec3( 0.120, 0.220, 0.470 ), twiT );
   if ( u_season > 1.5 && u_season < 2.5 ) {
@@ -454,7 +472,9 @@ void main() {
   float azOff = atan( right, along );
   float dAz2 = mod( azOff - radians( u_sunAzOff ) + PI, TWO_PI ) - PI;
   float sunSide = exp( -pow( dAz2 / mix( 0.55, 2.0, twiT ), 2.0 ) );
-  float horizonBand = exp( -ridgeUp * mix( 1.15, 1.75, twiT ) );
+  // 余晖带的垂直衰减：太阳越沉，暖色越贴近地平线（真实暮色只在地平线上留一条暖带，
+  // 天顶仍是冷蓝）；原来浅暮时衰减过慢，会把整片天染成浑浊的紫褐
+  float horizonBand = exp( -ridgeUp * mix( 2.80, 1.15, twiT ) );
   vec3 warm = mix( vec3( 1.0, 0.28, 0.07 ), vec3( 1.0, 0.60, 0.26 ), smoothstep( 0.0, 0.45, ridgeUp ) * ( 0.35 + 0.65 * twiT ) );
   twiSky = mix( twiSky, warm, clamp( sunSide * horizonBand * mix( 0.30, 0.96, twiT ), 0.0, 1.0 ) );
   float antiSide = smoothstep( 0.10, -0.75, cos( dAz2 ) );

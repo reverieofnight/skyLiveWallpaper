@@ -121,6 +121,8 @@ let destroyed = false;
 // 实时（1×）/ 加速 / 固定时刻（0）只改变流速，切换时先以当前时刻重新锚定、不回跳；
 // 只有「此刻」、初始加载与 WE 首次属性回调会把场景对齐到指定时刻。调试面板与 WE 属性共用这一时钟。
 const DAY_PLAY_SECONDS = 30; // 加速 1× 时 30 秒走完 24 小时
+const ACCEL_BASE_SPEED = (1440 * 60) / DAY_PLAY_SECONDS; // 加速 1× 的场景倍速（2880×）
+const ACCEL_CLOUD_BOOST = 69; // 加速 1× 时的云速倍率
 let clockAnchorScene = Date.now();
 let clockAnchorPerf = performance.now();
 
@@ -201,7 +203,9 @@ function updateForeground(s) {
   // 主体明暗：深夜压暗到 0.30，日出日落 0.7 左右，正午 1.0；低空加暖色
   const brightness = (0.24 + 0.76 * Math.pow(day, 0.58)) * (1 - 0.18 * warmth * day);
   const saturate = 0.72 + 0.36 * day;
-  const sepia = 0.42 * warmth * clamp(day * 3, 0, 1);
+  // 暖色：整体 sepia 会把蓝灰山体染成浑浊的褐红（真实暮色里的远山仍是冷蓝灰），
+  // 因此只留很轻的一层，暖调主要交给与太阳真实消光色一致的 soft-light 叠加
+  const sepia = 0.16 * warmth * clamp(day * 4, 0, 1);
 
   // 反光色：白天由金橙随太阳升高转暖白，夜间转为银蓝月光
   const sunWarm = clamp(1 - Math.max(sunAlt, 0) / 26, 0, 1);
@@ -216,10 +220,21 @@ function updateForeground(s) {
   const glintAlpha = clamp(Math.max(sunGlint, moonGlint) * 1.35, 0, 1);
   const glintX = clamp(dayWeight >= 0.5 ? sunX : moonX, 0.08, 0.92) * 1920;
 
-  const rimAlpha = clamp(glintAlpha * 0.48 * (0.4 + 0.6 * clamp((sunAlt + 2) / 12, 0, 1)) + (1 - dayWeight) * moonGlint * 0.25, 0, 1);
+  const rimBase = clamp(glintAlpha * 0.48 * (0.4 + 0.6 * clamp((sunAlt + 2) / 12, 0, 1)) + (1 - dayWeight) * moonGlint * 0.25, 0, 1);
+  // 轮廓光跟随太阳方位：太阳偏西（画面右）亮右侧山脊，偏东（画面左）亮左侧山脊
+  const sunSide = clamp((sunX - 0.5) / 0.2, -1, 1);
+  const rimAlpha = rimBase * Math.max(0, sunSide);
+  const rimLeftAlpha = rimBase * Math.max(0, -sunSide);
   const mistAlpha = clamp(0.55 + 0.45 * day - 0.25 * night, 0, 1);
   const tintWarm = 0.42 * warmth * dayWeight;
   const tintCool = 0.28 * night;
+
+  // 远山大气透视：白天被天空的雾洗淡，日落偏暖，夜间几乎无雾
+  const hazeCool = [220, 232, 246];
+  const hazeWarm = [246, 206, 170];
+  const hazeRgb = hazeCool.map((c, i) => Math.round(lerp(c, hazeWarm[i], warmth)));
+  setFgVar('--fg-haze-color', `rgb(${hazeRgb[0]}, ${hazeRgb[1]}, ${hazeRgb[2]})`);
+  setFgVar('--fg-haze-alpha', clamp(day * 0.24, 0, 0.3).toFixed(3));
 
   setFgVar('--fg-brightness', brightness.toFixed(3));
   setFgVar('--fg-saturate', saturate.toFixed(3));
@@ -227,8 +242,12 @@ function updateForeground(s) {
   setFgVar('--fg-glint-color', glintColor);
   setFgVar('--fg-glint-alpha', glintAlpha.toFixed(3));
   setFgVar('--fg-rim-alpha', rimAlpha.toFixed(3));
+  setFgVar('--fg-rim-left-alpha', rimLeftAlpha.toFixed(3));
   setFgVar('--fg-mist-alpha', mistAlpha.toFixed(3));
-  setFgVar('--fg-tint-color', tintWarm >= tintCool ? '#ff9d5c' : '#2a5c9e');
+  // 暖色着色用太阳经大气消光后的真实颜色：日落时与天空的橙红调一致，正午接近中性
+  const sunTint = s.daylight.tint;
+  const warmTint = `rgb(${Math.round(clamp(sunTint[0], 0, 1) * 255)}, ${Math.round(clamp(sunTint[1], 0, 1) * 255)}, ${Math.round(clamp(sunTint[2], 0, 1) * 255)})`;
+  setFgVar('--fg-tint-color', tintWarm >= tintCool ? warmTint : '#2a5c9e');
   setFgVar('--fg-tint-alpha', clamp(Math.max(tintWarm, tintCool), 0, 1).toFixed(3));
   if (fgGlintEl) {
     const transform = `translate(${glintX.toFixed(1)} 0)`;
@@ -387,6 +406,17 @@ function getNightParams() {
   };
 }
 
+// 云层时间倍率：云始终按自己的风速漂移；加速预览时额外叠加一段快进，
+// 让云像延时摄影里那样奔跑，而不是与飞驰的太阳脱节（实时模式下倍率恒为 1）
+// 加速 1×（2880 倍速）取云速倍率 70：一天之内云横穿画面约四次，正是延时摄影里云的跑法；
+// 再高的播放倍速按开方压缩并封顶，避免云纹细演化过快而糊成噪点。
+function getCloudRate() {
+  const speed = sceneSpeed();
+  if (speed <= 1) return 1;
+  const k = Math.min(speed / ACCEL_BASE_SPEED, 2.5);
+  return 1 + ACCEL_CLOUD_BOOST * Math.pow(k, 0.6);
+}
+
 function drawFrame(now) {
   if (destroyed) return;
   rafId = requestAnimationFrame(drawFrame);
@@ -404,7 +434,7 @@ function drawFrame(now) {
   if (renderer) {
     const dt = lastDrawTime ? Math.min(0.2, Math.max(0, (now - lastDrawTime) / 1000)) : 0;
     lastDrawTime = now;
-    renderer.render(dt, getNightParams());
+    renderer.render(dt, getNightParams(), getCloudRate());
     recordFpsFrame(now);
   }
 }

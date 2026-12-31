@@ -129,7 +129,7 @@ void main() {
     float illum = earthshine + (1.0 - earthshine) * smoothstep(-0.055, 0.055, sunLit);
     float phaseFraction = 0.5 * (1.0 + cos(u_phase)); // 月晕随照面率增强
     float far = max(r - 1.0, 0.0);
-    float halo = (0.22 * exp(-far * 1.9) + 0.055 * exp(-far * 0.55)) * phaseFraction;
+    float halo = (0.22 * exp(-far * 1.9) + 0.05 * exp(-far * 0.34)) * phaseFraction;
     vec3 haloCol = vec3(0.60, 0.72, 1.0);
     vec3 moonLayer = (surface * illum * disk + haloCol * halo * (1.0 - disk) * u_night) * u_moonLight;
     col = col * (1.0 - disk) + moonLayer;

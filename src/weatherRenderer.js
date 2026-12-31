@@ -73,7 +73,10 @@ export function createWeatherRenderer({ canvas, onContextRestored }) {
 
   let season = 0; // 0 春，1 夏，2 秋，3 冬
   let brightness = 1; // 已包含场景日光系数（夜间为 0）
-  let ambientTime = 0; // 与主项目一致，每 3600 秒回绕
+  // 云层时间（秒）：连续累加不回绕——回绕会让整片云在整点瞬间跳位；
+  // cloudRate 为云的时间倍率（真实风漂移 + 加速预览的快进）
+  let cloudTime = 0;
+  let cloudRate = 1;
   // 屏幕 y 重映射：screenY = yBase + yScale * canonicalY，把天体地平线对齐前景剪影最高山脊
   let yBase = 0;
   let yScale = 1;
@@ -183,7 +186,7 @@ export function createWeatherRenderer({ canvas, onContextRestored }) {
       sunAlt: skySunAlt,
       sunAzOff: skySunAzOff,
       season,
-      time: ambientTime,
+      time: cloudTime,
       sunVis: sunVisible,
       bright: brightness,
       yBase,
@@ -204,14 +207,15 @@ export function createWeatherRenderer({ canvas, onContextRestored }) {
   }
 
   // 每帧绘制：物理天空（不透明铺满）+ 月亮与真实星空；前景剪影由页面上的 #foreground 层覆盖在画布之上
-  function render(dt = 0, nightParams = null) {
+  // rate：云层时间倍率（1 = 真实风漂移；加速预览时由主线程给更大的值，让云与飞驰的太阳同步）
+  function render(dt = 0, nightParams = null, rate = 1) {
     if (contextLost) return;
     const step = Math.max(0, Number(dt) || 0);
     advanceSunVisibility(step);
-    ambientTime += step;
-    if (ambientTime > 3600) {
-      ambientTime -= 3600;
-    }
+    // 倍率平滑跟随，避免在实时 / 加速之间切换时云速突变
+    const targetRate = Math.max(0, Number(rate) || 0);
+    cloudRate += (targetRate - cloudRate) * Math.min(1, step * 2.5);
+    cloudTime += step * cloudRate;
     const width = canvas.width;
     const height = canvas.height;
     gl.viewport(0, 0, width, height);
