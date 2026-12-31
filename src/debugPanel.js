@@ -10,6 +10,21 @@ const CONTROLS = [
   { name: 'viewYaw', label: '视窗方位角', min: 0, max: 360, step: 1, value: 180, unit: '°' },
   { name: 'viewScale', label: '视窗视角', min: 0.5, max: 2, step: 0.01, value: 1.15, unit: '×' },
   { name: 'cloudCoverage', label: '云量', min: 0, max: 1, step: 0.01, value: 0.45, unit: '' },
+  {
+    // 时间流速：选项值与 app.js 的 setFlowMode 一一对应，
+    // 也正好是 WE 属性面板里 flowMode + playSpeed 的组合
+    name: 'flowMode',
+    label: '时间流速',
+    type: 'select',
+    value: 'live',
+    options: [
+      { value: 'live', label: '实时' },
+      { value: 'accel1', label: '加速 1×（30 秒一天）' },
+      { value: 'accel2', label: '加速 2×（15 秒一天）' },
+      { value: 'accel4', label: '加速 4×（7.5 秒一天）' },
+      { value: 'fixed', label: '固定时刻' },
+    ],
+  },
 ];
 
 // 预设按钮：白天 / 暮色 / 深夜
@@ -58,6 +73,7 @@ const STYLE_TEXT = [
   '.sky-debug__control-head { display: flex; justify-content: space-between; }',
   '.sky-debug__control-head b { color: #9fd0ff; font-weight: 600; }',
   '.sky-debug input[type="range"] { width: 100%; margin: 2px 0 0; accent-color: #4f8fd6; }',
+  '.sky-debug__select { width: 100%; margin: 2px 0 0; padding: 3px 4px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 4px; color: #cdd7e6; font: inherit; }',
   '.sky-debug__presets { display: flex; gap: 6px; margin-top: 10px; }',
   '.sky-debug__presets button { flex: 1; padding: 4px 0; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 4px; color: #cdd7e6; font: inherit; cursor: pointer; }',
   '.sky-debug__presets button:hover { background: rgba(255, 255, 255, 0.13); }',
@@ -172,10 +188,11 @@ export function createDebugPanel(options) {
     valueNodes[item.key] = value;
   }
 
-  // 滑块控件
+  // 控件区：滑块与下拉框
   const controlBox = document.createElement('div');
   const sliders = {};
   const sliderLabels = {};
+  const selects = {};
   for (const control of CONTROLS) {
     const wrapper = document.createElement('div');
     wrapper.className = 'sky-debug__control';
@@ -183,6 +200,30 @@ export function createDebugPanel(options) {
     headRow.className = 'sky-debug__control-head';
     const label = document.createElement('span');
     label.textContent = control.label;
+
+    // 下拉框：选项少的枚举型参数（时间流速）用下拉比滑块直观
+    if (control.type === 'select') {
+      headRow.appendChild(label);
+      const select = document.createElement('select');
+      select.className = 'sky-debug__select';
+      select.setAttribute('aria-label', control.label);
+      for (const option of control.options) {
+        const opt = document.createElement('option');
+        opt.value = option.value;
+        opt.textContent = option.label;
+        select.appendChild(opt);
+      }
+      select.value = String(control.value);
+      select.addEventListener('change', () => {
+        if (onControl) onControl(control.name, select.value);
+      });
+      wrapper.appendChild(headRow);
+      wrapper.appendChild(select);
+      controlBox.appendChild(wrapper);
+      selects[control.name] = select;
+      continue;
+    }
+
     const number = document.createElement('b');
     number.textContent = formatControlValue(control, control.value);
     headRow.appendChild(label);
@@ -264,10 +305,15 @@ export function createDebugPanel(options) {
       : '--');
   }
 
-  // 外部（WE 属性、URL 参数）改值时同步滑块位置，不触发 onControl
+  // 外部（WE 属性、URL 参数）改值时同步控件位置，不触发 onControl
   function setValue(name, value) {
     const control = CONTROLS.filter((item) => item.name === name)[0];
     if (!control) return;
+    if (control.type === 'select') {
+      const select = selects[name];
+      if (select && select.value !== String(value)) select.value = String(value);
+      return;
+    }
     const numeric = Number(value);
     if (!Number.isFinite(numeric)) return;
     const clamped = Math.min(control.max, Math.max(control.min, numeric));

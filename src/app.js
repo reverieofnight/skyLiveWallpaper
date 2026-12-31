@@ -82,6 +82,10 @@ const CLOUD_THICKNESS = 1.8;
 const debugChannel = numberParam('debug', 0);
 // 调试面板显隐：浏览器里唯一的入口是 D 键，URL 参数可以一步打开
 const panelVisible = numberParam('panel', 0) !== 0;
+// 时间流速：live 实时 / accel 加速 / fixed 固定时刻
+// 加速倍率沿用 WE 属性的档位（1 / 2 / 4），speed 参数直接给倍率
+const flowParam = params.get('flow');
+const flowSpeedParam = numberParam('speed', 1);
 // 云层调试通道：0 正常，1 密度场，2 噪声体切片
 const cloudDebugChannel = numberParam('cloudDebug', 0);
 // 曝光覆盖（调试用）：>0 时直接使用该值，便于标定自动曝光曲线
@@ -183,9 +187,13 @@ const bridge = createWeBridge({
       case 'date':
       case 'effectTime':
         applySceneClock();
+        if (debugPanel) debugPanel.setValue('flowMode', flowOption());
         break;
       case 'playSpeed':
-        state.speed = ACCEL_BASE_SPEED * value;
+        // 倍率只影响加速模式，重新走一遍时钟设置才不会在实时模式下误加速
+        weValues.playSpeed = value;
+        applySceneClock();
+        if (debugPanel) debugPanel.setValue('flowMode', flowOption());
         break;
       default:
         break;
@@ -206,10 +214,19 @@ if (!bridge.detected()) {
   state.cloudCoverage = weValues.cloudCoverage;
   state.cloudAltitude = weValues.cloudAltitude;
   state.horizonV = numberParam('hv', 0.34);
-  if (params.get('date') || params.get('time')) {
+  // 日期与时刻先落到属性值上：加速模式用它当起点
+  const dateParam = params.get('date') || '';
+  const timeParam = params.get('time') || '';
+  if (dateParam || timeParam) {
+    weValues.date = dateParam;
+    weValues.effectTime = timeParam || '13:30';
+  }
+  // 显式给了 flow 就用它；否则带了 date/time 就固定在那一刻
+  if (flowParam === 'live' || flowParam === 'accel' || flowParam === 'fixed') {
+    weValues.flowMode = flowParam;
+    weValues.playSpeed = flowSpeedParam;
+  } else if (dateParam || timeParam) {
     weValues.flowMode = 'fixed';
-    weValues.date = params.get('date') || '';
-    weValues.effectTime = params.get('time') || '13:30';
   }
   applySceneClock();
 } else {
@@ -306,6 +323,8 @@ debugPanel = createDebugPanel({
       weValues.cloudCoverage = value;
     } else if (name === 'preset') {
       applyPreset(value);
+    } else if (name === 'flowMode') {
+      setFlowMode(value);
     }
   },
 });
@@ -362,6 +381,32 @@ function findSolarNoon() {
   return best;
 }
 
+// 时间流速的统一入口：调试台、URL 参数与 WE 属性都走这里。
+// 调试台的选项值直接对齐 WE 的两个属性（flowMode + playSpeed），
+// 所以面板上看到的档位和 WE 属性面板里是一一对应的。
+function setFlowMode(option) {
+  const table = {
+    live: { mode: 'live', speed: 1 },
+    accel1: { mode: 'accel', speed: 1 },
+    accel2: { mode: 'accel', speed: 2 },
+    accel4: { mode: 'accel', speed: 4 },
+    fixed: { mode: 'fixed', speed: 1 },
+  };
+  const pick = table[option];
+  if (!pick) return;
+  weValues.flowMode = pick.mode;
+  weValues.playSpeed = pick.speed;
+  applySceneClock();
+  if (debugPanel) debugPanel.setValue('flowMode', option);
+}
+
+// 当前流速在调试台里对应的选项值
+function flowOption() {
+  if (weValues.flowMode === 'fixed') return 'fixed';
+  if (weValues.flowMode === 'accel') return 'accel' + weValues.playSpeed;
+  return 'live';
+}
+
 // 预设场景：切换场景时刻并暂停时钟
 // 三个预设都按太阳高度角定义，与季节和纬度无关：
 // 白天 = 当天太阳最高点；暮色 = 日落后太阳高度角 -2°（民用暮光）；
@@ -388,6 +433,7 @@ if (debugPanel) {
   debugPanel.setValue('viewYaw', weValues.viewYaw);
   debugPanel.setValue('viewScale', weValues.viewScale);
   debugPanel.setValue('cloudCoverage', weValues.cloudCoverage);
+  debugPanel.setValue('flowMode', flowOption());
 }
 
 // ---- 主循环 -----------------------------------------------------------------
@@ -540,6 +586,9 @@ function frame() {
     sceneMs: date.getTime(),
     debugChannel: debugChannel,
     panelVisible: debugPanel ? debugPanel.isVisible() : false,
+    flowMode: weValues.flowMode,
+    playSpeed: weValues.playSpeed,
+    speed: state.speed,
   };
   if (window.__sampleRequest) {
     window.__sampleResult = renderer.samplePixels(window.__sampleRequest);
