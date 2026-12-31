@@ -137,7 +137,8 @@ function parseDateTime(dateText, timeText) {
 }
 
 // 依据时间流速模式重设场景时钟
-function applySceneClock() {
+// anchorOverride 用来"从当前时刻接着走"：从实时切到加速时画面不该跳回起始点
+function applySceneClock(anchorOverride) {
   const mode = weValues.flowMode;
   if (mode === 'fixed') {
     state.anchorScene = parseDateTime(weValues.date, weValues.effectTime);
@@ -145,10 +146,12 @@ function applySceneClock() {
   } else if (mode === 'accel') {
     const base = parseDateTime(weValues.date, weValues.effectTime);
     // 固定日期时以该时刻为起点加速；未指定日期则以当前时刻为起点
-    state.anchorScene = weValues.date ? base : Date.now();
+    state.anchorScene = anchorOverride !== undefined
+      ? anchorOverride
+      : (weValues.date ? base : Date.now());
     state.speed = ACCEL_BASE_SPEED * weValues.playSpeed;
   } else {
-    state.anchorScene = Date.now();
+    state.anchorScene = anchorOverride !== undefined ? anchorOverride : Date.now();
     state.speed = 1;
   }
   state.anchorPerf = performance.now();
@@ -190,9 +193,10 @@ const bridge = createWeBridge({
         if (debugPanel) debugPanel.setValue('flowMode', flowOption());
         break;
       case 'playSpeed':
-        // 倍率只影响加速模式，重新走一遍时钟设置才不会在实时模式下误加速
+        // 倍率只影响加速模式：实时模式的速度必须仍是 1。
+        // 这里只改速率、不重设时钟锚点，否则改一下倍率画面就跳回起始时刻
         weValues.playSpeed = value;
-        applySceneClock();
+        if (weValues.flowMode === 'accel') state.speed = ACCEL_BASE_SPEED * value;
         if (debugPanel) debugPanel.setValue('flowMode', flowOption());
         break;
       default:
@@ -394,9 +398,11 @@ function setFlowMode(option) {
   };
   const pick = table[option];
   if (!pick) return;
+  // 切到加速时保持当前时刻：不然画面会跳回起始日期再重新加速
+  const current = sceneMs();
   weValues.flowMode = pick.mode;
   weValues.playSpeed = pick.speed;
-  applySceneClock();
+  applySceneClock(pick.mode === 'accel' ? current : undefined);
   if (debugPanel) debugPanel.setValue('flowMode', option);
 }
 
@@ -435,6 +441,10 @@ if (debugPanel) {
   debugPanel.setValue('cloudCoverage', weValues.cloudCoverage);
   debugPanel.setValue('flowMode', flowOption());
 }
+
+// 调试钩子：随时读出当前场景时刻，不必等下一帧
+// （验证时间流速切换是否跳变时需要立刻取样）
+window.__sceneNow = () => sceneMs();
 
 // ---- 主循环 -----------------------------------------------------------------
 
