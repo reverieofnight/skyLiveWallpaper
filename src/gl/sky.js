@@ -16,7 +16,6 @@ export function createSkyPass(gl, vao) {
       gl.viewport(0, 0, width, height);
       gl.useProgram(program.program);
       gl.bindVertexArray(vao);
-      gl.uniform2f(u.get('u_res'), width, height);
       gl.uniform1f(u.get('u_angularScale'), state.angularScale);
       gl.uniform1f(u.get('u_horizonV'), state.horizonV);
       gl.uniform1f(u.get('u_yaw'), state.yaw);

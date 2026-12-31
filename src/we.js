@@ -6,6 +6,8 @@
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const FLOW_MODES = ['live', 'accel', 'fixed'];
+// 加速倍率的合法档位，与 public/project.json 的选项一致
+const PLAY_SPEEDS = [1, 2, 4];
 
 // 数值属性的取值范围，与 public/project.json 里的滑块区间保持一致
 const NUMBER_RANGES = {
@@ -51,8 +53,14 @@ function normalizeNumber(name, raw, fallback) {
   if (!Number.isFinite(n)) return fallback;
   const range = NUMBER_RANGES[name];
   const clamped = range ? clampNumber(n, range[0], range[1]) : n;
-  // 加速倍率只有 1 / 2 / 4 三档
-  return name === 'playSpeed' ? Math.round(clamped) : clamped;
+  // 加速倍率只有 1 / 2 / 4 三档：非法值就近吸附，
+  // 不能直接放行 3 —— 那样 WE 属性面板与调试台会显示不同的档位
+  if (name === 'playSpeed') {
+    return PLAY_SPEEDS.reduce((best, v) => (
+      Math.abs(v - clamped) < Math.abs(best - clamped) ? v : best
+    ), PLAY_SPEEDS[0]);
+  }
+  return clamped;
 }
 
 // 单项属性的归一化：任何非法输入都回退到给定默认值，绝不把脏值透传给渲染层

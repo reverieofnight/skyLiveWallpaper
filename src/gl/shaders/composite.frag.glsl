@@ -9,7 +9,6 @@ uniform sampler2D u_scene;
 uniform sampler2D u_celestial;
 uniform sampler2D u_clouds;
 uniform sampler2D u_terrain;
-uniform vec2 u_sceneTexel;
 uniform vec2 u_cloudTexel;
 uniform float u_exposure;
 uniform float u_gamma;

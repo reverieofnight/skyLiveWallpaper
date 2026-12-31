@@ -56,18 +56,15 @@ void main() {
   vec3 ro = vec3(0.0, R_GROUND + u_camHeight, 0.0);
   vec3 rd = viewDirection(v_uv, u_angularScale, u_horizonV, u_yaw, u_aspect);
 
-  if (rd.y > 0.0) {
-    outColor = vec4(0.0);
-    return;
-  }
-
   float az = atan(rd.x, rd.z);
   float elev = asin(clamp(rd.y, -1.0, 1.0));
 
-  // 三层山脊：越远越被大气散射冲淡
-  float eFar = ridgeElevation(az, 0.0, 0.030, 0.016);
-  float eMid = ridgeElevation(az, 2.1, 0.016, 0.009);
+  // 三层山脊：越远轮廓越高、越被大气散射冲淡。
+  // 用 max 强制保持 eFar > eMid > eNear：否则两层轮廓会交叉，
+  // 出现"远山盖在中山前面"的错乱。
   float eNear = ridgeElevation(az, 4.7, 0.006, 0.004);
+  float eMid = max(ridgeElevation(az, 2.1, 0.016, 0.009), eNear + 0.003);
+  float eFar = max(ridgeElevation(az, 0.0, 0.030, 0.016), eMid + 0.005);
 
   vec3 haze = sampleScene(vec3(rd.x, 0.0, rd.z));
   vec3 color = vec3(0.0);
@@ -79,16 +76,22 @@ void main() {
   vec3 moonLight = u_moonIrradiance * u_moonTransmittance * max(u_moonDir.y, 0.0);
 
   if (elev > eFar) {
+    // 高于最远的山脊：仍是天空，不遮挡
+    outColor = vec4(0.0);
+    return;
+  } else if (elev > eMid) {
     // 远山：几乎只剩大气散射的颜色
     color = haze * 0.72;
-  } else if (elev > eMid) {
+  } else if (elev > eNear) {
+    // 中山
     float e0 = ridgeElevation(az - 0.01, 2.1, 0.016, 0.009);
     float e1 = ridgeElevation(az + 0.01, 2.1, 0.016, 0.009);
     vec3 n = ridgeNormal(az, (e1 - e0) * 0.02);
     float ndl = max(dot(n, u_sunDir), 0.0);
     vec3 lit = vec3(0.10, 0.11, 0.10) * (sunLight * ndl + u_ambient) * 0.3183099;
     color = mix(lit, haze, 0.62);
-  } else if (elev > eNear) {
+  } else if (elev > 0.0) {
+    // 近山
     float e0 = ridgeElevation(az - 0.01, 4.7, 0.006, 0.004);
     float e1 = ridgeElevation(az + 0.01, 4.7, 0.006, 0.004);
     vec3 n = ridgeNormal(az, (e1 - e0) * 0.02);
@@ -102,9 +105,16 @@ void main() {
     vec3 hit = ro + rd * t;
     // 两组不同尺度的波纹叠加
     vec2 p = hit.xz;
-    float w1 = noise2(p * 22.0 + vec2(u_time * 0.05, u_time * 0.02));
-    float w2 = noise2(p * 47.0 - vec2(u_time * 0.03, u_time * 0.07));
-    float w3 = noise2(p * 9.0 + vec2(u_time * 0.01, 0.0));
+    // u_time 以 100 秒为周期回绕，所以漂移必须严格同周期：
+    // 直线漂移在回绕那一瞬会整片跳到另一个位置（加速模式下每秒跳 29 次）。
+    // 改成圆周运动：速度不变，但首尾相接。
+    const float TIME_OMEGA = 0.0628319;   // 2π / 100s
+    vec2 drift1 = vec2(cos(u_time * TIME_OMEGA), sin(u_time * TIME_OMEGA)) * 0.80;
+    vec2 drift2 = vec2(cos(u_time * TIME_OMEGA * 2.0 + 1.7), sin(u_time * TIME_OMEGA * 2.0 + 1.7)) * 0.40;
+    vec2 drift3 = vec2(cos(u_time * TIME_OMEGA + 0.6), sin(u_time * TIME_OMEGA + 0.6)) * 0.16;
+    float w1 = noise2(p * 22.0 + drift1);
+    float w2 = noise2(p * 47.0 - drift2);
+    float w3 = noise2(p * 9.0 + drift3);
     float rippleFade = exp(-t * 0.22);
     vec2 slope = (vec2(w1 - 0.5, w2 - 0.5) * 0.10 + vec2(w3 - 0.5) * 0.05) * rippleFade;
     vec3 n = normalize(vec3(slope.x, 1.0, slope.y));

@@ -17,11 +17,14 @@ uniform float u_yaw;
 uniform float u_aspect;
 uniform vec3 u_sunDir;
 uniform vec3 u_moonDir;
-uniform vec3 u_sunIrradiance;
 uniform vec3 u_moonSolarIrradiance;
 uniform vec3 u_sunTransmittance;
 uniform float u_sunRadius;
 uniform float u_moonRadius;
+// 观测地纬度与地方恒星时（弧度）：银河定义在赤道系里，
+// 必须先把地平视线方向换算回赤道系，再乘银道矩阵
+uniform float u_latitude;
+uniform float u_siderealTime;
 // 曝光：圆盘在显示域计算，输出时除以它
 uniform float u_exposure;
 // 圆盘亮部在显示域的目标亮度
@@ -49,11 +52,14 @@ const mat3 EQUATORIAL_TO_GALACTIC = mat3(
   -0.4838350155, 0.7469822445, 0.4559837762);
 
 // 月面反照率：高月海（暗）+ 中频起伏 + 陨石坑
-vec3 moonAlbedo(vec3 n) {
-  float maria = smoothstep(0.42, 0.62, noise3(n * 2.2 + vec3(11.3, 4.1, 7.7)));
-  float relief = noise3(n * 9.0) * 0.6 + noise3(n * 26.0) * 0.4;
+// 纹理在月盘局部二维坐标里采样。若拿三维法线当噪声输入，
+// 视直径只有 0.5°（视觉放大后 1.8°）的月盘只跨过噪声格点的百分之几，
+// 月海与陨石坑会被彻底抹平，还留下一圈放射状的插值伪影。
+vec3 moonAlbedo(vec2 uv) {
+  float maria = smoothstep(0.40, 0.62, fbm2(uv * 1.15 + vec2(11.3, 4.1), 4));
+  float relief = noise2(uv * 5.0) * 0.6 + noise2(uv * 13.0) * 0.4;
   // 陨石坑：高频噪声取阈值形成坑缘
-  float crater = smoothstep(0.62, 0.78, noise3(n * 18.0));
+  float crater = smoothstep(0.62, 0.78, noise2(uv * 8.0));
   float base = mix(0.085, 0.145, maria);
   base *= 0.82 + 0.28 * relief;
   base *= 1.0 - 0.22 * crater;
@@ -68,7 +74,20 @@ void main() {
 
   // ---- 银河：沿银道面的弥散辉光 ----
   {
-    vec3 gal = EQUATORIAL_TO_GALACTIC * rd;
+    // 银河固定在赤道系里，不随地球自转之外的任何东西改变位置。
+    // rd 是地平系方向（x 东 / y 天顶 / z 北），直接乘银道矩阵等于
+    // 把银河钉死在屏幕上：整夜不转，位置也随纬度乱动。
+    // 这里先把地平系反解成赤道系：E/U/N → 赤纬 sinδ 与时角 H，
+    // 再由地方恒星时求赤经。
+    float E = rd.x, U = rd.y, N = rd.z;
+    float sinLat = sin(u_latitude), cosLat = cos(u_latitude);
+    float sinDec = U * sinLat + N * cosLat;
+    float cosDecH = U * cosLat - N * sinLat;
+    float cosDec = sqrt(cosDecH * cosDecH + E * E);
+    float hourAngle = atan(-E, cosDecH);
+    float ra = u_siderealTime - hourAngle;
+    vec3 equatorial = vec3(cosDec * cos(ra), cosDec * sin(ra), sinDec);
+    vec3 gal = EQUATORIAL_TO_GALACTIC * equatorial;
     float galacticLat = asin(clamp(gal.z, -1.0, 1.0));
     float galacticLon = atan(gal.y, gal.x);
     // 主带：离银道面越远越暗
@@ -132,7 +151,15 @@ void main() {
       // 满月时太阳在观察者身后（伸直角 180°），新月时在对面
       vec3 sunInMoon = -cos(elongation) * zAxis + sin(elongation) * xAxis;
       float lambert = max(0.0, dot(n, sunInMoon));
-      vec3 albedo = moonAlbedo(n);
+      // 月盘的纹理坐标系：z 指向观察者，x 取自天球北方向，
+      // 固定在天空上（不随日月相对位置转动，月海因此始终朝着地球）
+      vec3 texRef = abs(zAxis.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+      vec3 texX = normalize(cross(texRef, zAxis));
+      vec3 texY = cross(zAxis, texX);
+      // 盘面内二维坐标：半径归一到 1
+      vec2 discUV = vec2(dot(tHat, texX), dot(tHat, texY))
+        * (sinA / max(sin(u_moonRadius), 1e-6));
+      vec3 albedo = moonAlbedo(discUV);
       // 亮面：物理辐亮度归一化到"满月亮度 = 1"，再乘显示域目标亮度
       vec3 litRatio = albedo * lambert * u_moonSolarIrradiance * 0.3183099 / u_moonFullRadiance;
       // 暗面（地照）：显示域亮度按反照率纹理分布
@@ -141,17 +168,19 @@ void main() {
     }
   }
 
-  vec3 color = milkyWayColor + sunColor + moonColor;
-  // 地平线以下属于地面，天体层不该继续绘制
-  color *= smoothstep(-0.03, 0.015, rd.y);
+  // 日月盘在"显示域"，要除以曝光交回辐亮度量纲（合成阶段会乘回来）；
+  // 银河本来就是物理辐亮度，不能再除一次——那会让夜间银河比夜空暗 350 倍，
+  // 等于把整条银河关掉。
+  vec3 color = milkyWayColor + (sunColor + moonColor) / u_exposure;
 
-  bool debug = u_debugChannel != 0;
-  // 调试通道输出的是 HDR 辐亮度：合成阶段会再乘一次曝光，
-  // 显示域的数值（日月盘）必须先除回曝光，否则调试视图会过曝 350 倍
+  // 调试通道：只看银河 / 日 / 月。显示域的日月盘仍要除回曝光，
+  // 否则合成阶段再乘一次曝光会过曝 350 倍
   if (u_debugChannel == 1) color = milkyWayColor;
   else if (u_debugChannel == 2) color = sunColor / u_exposure;
   else if (u_debugChannel == 3) color = moonColor / u_exposure;
 
-  // 圆盘在显示域，除以曝光交回 HDR 缓冲（合成阶段会乘回来）
-  outColor = vec4(max(color, vec3(0.0)) / (debug ? 1.0 : u_exposure), 1.0);
+  // 地平线以下属于地面，天体层不该继续绘制
+  color *= smoothstep(-0.03, 0.015, rd.y);
+
+  outColor = vec4(max(color, vec3(0.0)), 1.0);
 }

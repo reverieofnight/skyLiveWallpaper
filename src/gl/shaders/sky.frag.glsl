@@ -4,7 +4,6 @@
 in vec2 v_uv;
 out vec4 outColor;
 
-uniform vec2 u_res;
 uniform float u_angularScale;
 uniform float u_horizonV;
 uniform float u_yaw;

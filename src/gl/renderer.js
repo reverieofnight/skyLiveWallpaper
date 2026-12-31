@@ -83,8 +83,11 @@ export function createRenderer(canvas) {
     // 2) 天体层：太阳盘、月亮盘、银河
     celestialPass.render(celestialTarget, state);
 
-    // 2b) 恒星点：加法混合叠加
-    starsPass.render(celestialTarget, state);
+    // 2b) 恒星点：加法混合叠加。调试通道只看银河/日月，星点会盖在上面，
+    // 调试通道下不画
+    if (!state.debugChannel) {
+      starsPass.render(celestialTarget, state);
+    }
 
     // 3) 体积云：1/4 分辨率光线步进
     cloudsPass.render(cloudTarget, state, { sky: skyTarget.texture });
@@ -110,7 +113,6 @@ export function createRenderer(canvas) {
     gl.uniform1i(u.get('u_clouds'), 2);
     bindTexture(gl, 3, gl.TEXTURE_2D, terrainTarget.texture);
     gl.uniform1i(u.get('u_terrain'), 3);
-    gl.uniform2f(u.get('u_sceneTexel'), 1 / skyTarget.width, 1 / skyTarget.height);
     gl.uniform2f(u.get('u_cloudTexel'), 1 / cloudTarget.width, 1 / cloudTarget.height);
     gl.uniform1f(u.get('u_exposure'), state.exposure);
     gl.uniform1f(u.get('u_gamma'), state.gamma);

@@ -80,7 +80,10 @@ vec3 viewDirection(vec2 uv, float angularScale, float horizonV, float yaw, float
   float azimuth = (uv.x - 0.5) * angularScale * aspect + yaw;
   float altitude = (uv.y - horizonV) * angularScale;
   float ca = cos(altitude);
-  return vec3(sin(azimuth) * ca, sin(altitude), cos(azimuth) * ca);
+  // 必须归一化：sin/cos 的相对误差（约 1e-4，软件光栅器更差）会让 |rd| 偏离 1，
+  // 而 acos(dot(rd, dir)) 在夹角接近 0 时会把这点偏差放大成 sqrt(2e) 的夹角，
+  // 日月盘会因此缩小一半并出现放射状条纹。
+  return normalize(vec3(sin(azimuth) * ca, sin(altitude), cos(azimuth) * ca));
 }
 
 // 方位角/高度角 → 屏幕 uv（与 viewDirection 互逆）

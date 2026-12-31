@@ -60,6 +60,10 @@ float cloudDensity(vec3 pos, float coverage, out float heightFrac) {
     (pos.x + u_wind.x) / CLOUD_SCALE,
     heightFrac,
     (pos.z + u_wind.y) / CLOUD_SCALE);
+  // 云的内部结构也要缓慢演化，否则云只是整体平移，看着像贴纸。
+  // 相位与 100 秒回绕同步（见 app.js），否则回绕瞬间云会整片跳一下。
+  const float TIME_OMEGA = 0.0628319;   // 2π / 100s
+  np.xz += vec2(cos(u_time * TIME_OMEGA), sin(u_time * TIME_OMEGA)) * 0.02;
   vec4 n = texture(u_noiseVolume, np);
 
   // 形状：Perlin-Worley；再按三频 Worley 侵蚀出絮状边缘

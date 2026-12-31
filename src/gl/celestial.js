@@ -25,11 +25,13 @@ export function createCelestialPass(gl, vao) {
       gl.uniform1f(u.get('u_aspect'), state.aspect);
       gl.uniform3f(u.get('u_sunDir'), state.sunDir[0], state.sunDir[1], state.sunDir[2]);
       gl.uniform3f(u.get('u_moonDir'), state.moonDir[0], state.moonDir[1], state.moonDir[2]);
-      gl.uniform3f(u.get('u_sunIrradiance'), state.sunIrradiance[0], state.sunIrradiance[1], state.sunIrradiance[2]);
       gl.uniform3f(u.get('u_moonSolarIrradiance'), state.moonSolarIrradiance[0], state.moonSolarIrradiance[1], state.moonSolarIrradiance[2]);
       gl.uniform3f(u.get('u_sunTransmittance'), state.sunTransmittance[0], state.sunTransmittance[1], state.sunTransmittance[2]);
       gl.uniform1f(u.get('u_sunRadius'), state.sunRadius);
       gl.uniform1f(u.get('u_moonRadius'), state.moonRadius);
+      // 银河在赤道系里算：需要观测地纬度与地方恒星时（着色器里用弧度）
+      gl.uniform1f(u.get('u_latitude'), state.latitude * Math.PI / 180);
+      gl.uniform1f(u.get('u_siderealTime'), state.siderealTime * Math.PI / 180);
       gl.uniform1f(u.get('u_exposure'), state.exposure);
       gl.uniform1f(u.get('u_sunTarget'), state.sunTarget);
       gl.uniform1f(u.get('u_moonTarget'), state.moonTarget);

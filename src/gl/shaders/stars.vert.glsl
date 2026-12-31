@@ -54,14 +54,19 @@ void main() {
 
   // 大气消光：越靠近地平线越暗（Kasten-Young 大气质量模型）
   float altDeg = degrees(alt);
-  float airmass = alt > -1.0
+  // 阈值必须用度：alt 是弧度，-1.0 弧度等于 -57°，那一段 altDeg+6.08 是负数，
+  // pow(负底数, 负指数) 在 GLSL 里未定义（多数实现返回 NaN），
+  // 一旦地平线裁剪放宽就是一整片 NaN 星点
+  float airmass = altDeg > -1.0
     ? 1.0 / (max(sin(alt), 0.0) + 0.50572 * pow(altDeg + 6.07995, -1.6364))
     : 40.0;
   float extinction = exp(-0.0921 * airmass);
 
   // 闪烁：低空的星星抖动更明显
   float phase = a_star.x * 37.0 + a_star.y * 17.0;
-  float twinkle = 1.0 + 0.12 * sin(u_time * 2.1 + phase) * smoothstep(0.55, 0.03, sin(alt));
+  // 闪烁频率取 2π/100 的整数倍：u_time 以 100 秒为周期回绕，
+  // 闪烁必须同周期，否则回绕那一瞬整片星空同时闪一下
+  float twinkle = 1.0 + 0.12 * sin(u_time * 0.0628319 * 33.0 + phase) * smoothstep(0.55, 0.03, sin(alt));
 
   v_color = bvColor(bv) * flux * extinction * twinkle * u_starGain;
 

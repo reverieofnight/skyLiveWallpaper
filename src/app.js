@@ -210,14 +210,17 @@ const bridge = createWeBridge({
   },
 });
 
-// URL 参数在非 WE 环境下直接生效
+// URL 参数在非 WE 环境下直接生效。
+// 这里必须重新读原始参数，不能用 weValues：属性桥会按 WE 属性面板的取值区间
+// 归一化（视窗视角被钳到 0.5~2），而 URL 参数是调试用的，
+// 不该被属性区间限制——否则 ?scale=0.15 会被静默改成 0.5。
 if (!bridge.detected()) {
-  state.latitude = weValues.latitude;
-  state.longitude = weValues.longitude;
-  state.angularScale = weValues.viewScale;
-  state.yaw = weValues.viewYaw * Math.PI / 180;
-  state.cloudCoverage = weValues.cloudCoverage;
-  state.cloudAltitude = weValues.cloudAltitude;
+  state.latitude = numberParam('lat', DEFAULT_LATITUDE);
+  state.longitude = numberParam('lon', DEFAULT_LONGITUDE);
+  state.angularScale = numberParam('scale', 1.15);
+  state.yaw = numberParam('yaw', 180) * Math.PI / 180;
+  state.cloudCoverage = numberParam('coverage', 0.45);
+  state.cloudAltitude = numberParam('cloudAlt', 1.6);
   state.horizonV = numberParam('hv', 0.34);
   // 日期与时刻先落到属性值上：加速模式用它当起点
   const dateParam = params.get('date') || '';
@@ -485,8 +488,11 @@ function frame() {
   // 环境光必须按光源是否还在天上分别开关：
   // 太阳落山后直射光为零，只剩月光与气辉，
   // 否则会用"日落余晖"的暖色把夜间的云染成橙色
-  const sunUp = smoothstep(-0.16, 0.04, sun.alt);
-  const moonUp = smoothstep(-0.08, 0.06, moon.alt);
+  // 阈值要和太阳高度角同单位（度）。原来的 -0.16/0.04 是弧度量级，
+  // 套到度数上只剩 0.2° 的过渡带：太阳一落山，地面与云立刻变黑，
+  // 而天空还亮着，前景与背景的亮度就脱节了
+  const sunUp = smoothstep(-9.0, 1.0, sun.alt);
+  const moonUp = smoothstep(-6.0, 1.0, moon.alt);
   const ambient = [0, 1, 2].map((i) => (
     (SUN_IRRADIANCE * sunTransmittance[i] * sunUp
       + moonSkyIrradiance * moonTransmittance[i] * moonUp) * ambientScale[i]
@@ -538,7 +544,9 @@ function frame() {
     // 无月夜里的暗星只有肉眼极限附近，夜天光抬高后需要更高的增益
     // 才能让 6 等星仍然从夜空背景里跳出来
     starGain: 0.011,
-    time: (date.getTime() % 100000) / 1000,
+    // 动画时钟以 100 秒为周期回绕（着色器里的水面与星星闪烁都按这个周期设计），
+    // 回绕必须落在相位完全相同的位置，否则会看到整片跳变
+    time: (date.getTime() / 1000) % 100,
     camHeight: 0.06,
     sunDir: toDirection(sun.alt, sun.az),
     moonDir: toDirection(moon.alt, moon.az),
@@ -596,6 +604,7 @@ function frame() {
     moonRadiusVisual: moonRadiusRad * BODY_VISUAL_SCALE,
     moonDir: toDirection(moon.alt, moon.az),
     angularScale: state.angularScale, horizonV: state.horizonV, yaw: state.yaw,
+    viewScaleParam: numberParam('scale', 1.15),
     moonSolarIrradiance: SUN_IRRADIANCE_AT_MOON,
     exposure: currentExposure,
     moonSkyIrradiance: moonSkyIrradiance,
