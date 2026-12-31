@@ -1,5 +1,5 @@
 // 体积云 pass：沿视线积分云层密度场（1/4 分辨率渲染）
-import { createProgram } from './core.js';
+import { createProgram, bindTexture } from './core.js';
 import commonSource from './shaders/common.glsl?raw';
 import noiseSource from './shaders/noise.glsl?raw';
 import cloudFragment from './shaders/clouds.frag.glsl?raw';
@@ -16,7 +16,7 @@ export function createCloudsPass(gl, vao, noiseVolume) {
 
   return {
     program: program,
-    render(target, state) {
+    render(target, state, textures) {
       const width = target ? target.width : gl.drawingBufferWidth;
       const height = target ? target.height : gl.drawingBufferHeight;
       gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fbo : null);
@@ -38,6 +38,8 @@ export function createCloudsPass(gl, vao, noiseVolume) {
       gl.uniform3f(u.get('u_sunTransmittance'), state.sunTransmittance[0], state.sunTransmittance[1], state.sunTransmittance[2]);
       gl.uniform3f(u.get('u_moonTransmittance'), state.moonTransmittance[0], state.moonTransmittance[1], state.moonTransmittance[2]);
       gl.uniform3f(u.get('u_ambient'), state.ambient[0], state.ambient[1], state.ambient[2]);
+      bindTexture(gl, 3, gl.TEXTURE_2D, textures.sky);
+      gl.uniform1i(u.get('u_sky'), 3);
       gl.uniform1f(u.get('u_camHeight'), state.camHeight);
       gl.uniform1f(u.get('u_cloudBase'), state.cloudBase);
       gl.uniform1f(u.get('u_cloudTop'), state.cloudTop);

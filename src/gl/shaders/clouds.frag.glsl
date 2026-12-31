@@ -19,6 +19,10 @@ uniform vec3 u_moonIrradiance;
 uniform vec3 u_sunTransmittance;
 uniform vec3 u_moonTransmittance;
 uniform vec3 u_ambient;
+// 天空辐亮度（半分辨率）：云的环境光来源
+uniform sampler2D u_sky;
+// 天空辐亮度转成云的环境光的比例（云的反照率量级）
+const float SKY_AMBIENT = 0.06;
 uniform float u_camHeight;
 uniform float u_cloudBase;
 uniform float u_cloudTop;
@@ -94,6 +98,10 @@ void main() {
 
   vec3 radiance = vec3(0.0);
   float transmittance = 1.0;
+  // 云的环境光来自天空。暮色时霞光集中在太阳方位（实测地平线附近太阳侧与反日侧
+  // 相差几个数量级），若只用一份标量环境光，整片云会被染成同一种橙红，
+  // 天空本身的方位梯度就被抹平了。这里直接取视线方向的天空辐亮度当环境光。
+  vec3 skyLight = texture(u_sky, v_uv).rgb;
 
   if (u_debugChannel == 2) {
     vec4 n = texture(u_noiseVolume, vec3(v_uv, 0.5));
@@ -156,7 +164,7 @@ void main() {
           // 糖粉效应：密度低的地方（云缘）更暗，厚处更亮
           float powder = 1.0 - exp(-d * 7.0);
           vec3 lightEnergy = (sunLight + multiScatter + moonLight + multiScatterMoon
-            + u_ambient * (0.45 + 0.55 * hf)) * mix(0.55, 1.0, powder);
+            + (u_ambient + skyLight * SKY_AMBIENT) * (0.45 + 0.55 * hf)) * mix(0.55, 1.0, powder);
           float stepT = exp(-sigma * dt);
           radiance += transmittance * lightEnergy * (1.0 - stepT) / sigma;
           transmittance *= stepT;

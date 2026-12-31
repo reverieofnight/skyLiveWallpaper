@@ -72,7 +72,8 @@ const state = {
   cloudAltitude: numberParam('cloudAlt', 1.6),
   // 云随风平移的累计偏移（km）
   wind: [0, 0],
-  lastSceneMs: 0,
+  // 上一帧的真实时刻，用来算风位移（毫秒）
+  lastRealMs: performance.now(),
 };
 
 const CLOUD_THICKNESS = 1.8;
@@ -155,7 +156,7 @@ function applySceneClock(anchorOverride) {
     state.speed = 1;
   }
   state.anchorPerf = performance.now();
-  state.lastSceneMs = state.anchorScene;
+  state.lastRealMs = state.anchorPerf;
 }
 
 const bridge = createWeBridge({
@@ -428,6 +429,8 @@ function applyPreset(preset) {
   weValues.date = when.getFullYear() + '-' + pad(when.getMonth() + 1) + '-' + pad(when.getDate());
   weValues.effectTime = pad(when.getHours()) + ':' + pad(when.getMinutes());
   applySceneClock();
+  // 预设会把场景钉在固定时刻上，调试台的流速下拉要跟着变
+  if (debugPanel) debugPanel.setValue('flowMode', flowOption());
 }
 
 if (weValues.debug && debugPanel) debugPanel.setVisible(true);
@@ -489,9 +492,13 @@ function frame() {
       + moonSkyIrradiance * moonTransmittance[i] * moonUp) * ambientScale[i]
   ));
   // 云随风缓慢平移（10 m/s 量级）：按场景时间增量累加，
-  // 绝不能用绝对时间戳，否则噪声坐标会大到 float 精度失效
-  const deltaScene = clamp((date.getTime() - state.lastSceneMs) / 1000, -10, 10);
-  state.lastSceneMs = date.getTime();
+  // 绝不能用绝对时间戳，否则噪声坐标会大到 float 精度失效。
+  // 加速模式下场景时钟跑得快，风必须跟着一起加速，
+  // 所以先取真实时间增量再乘场景速率；
+  // 真实增量封顶 1 秒，标签页挂起再回来时云不会瞬移。
+  const deltaReal = clamp((now - state.lastRealMs) / 1000, 0, 1);
+  state.lastRealMs = now;
+  const deltaScene = deltaReal * state.speed;
   state.wind[0] += deltaScene * 0.010;
   state.wind[1] += deltaScene * 0.004;
 
@@ -597,6 +604,7 @@ function frame() {
     debugChannel: debugChannel,
     panelVisible: debugPanel ? debugPanel.isVisible() : false,
     flowMode: weValues.flowMode,
+    wind: state.wind,
     playSpeed: weValues.playSpeed,
     speed: state.speed,
   };

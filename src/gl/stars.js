@@ -55,7 +55,8 @@ export function createStarsPass(gl) {
       gl.uniform1f(u.get('u_horizonV'), state.horizonV);
       gl.uniform1f(u.get('u_yaw'), state.yaw);
       gl.uniform1f(u.get('u_aspect'), state.aspect);
-      gl.uniform1f(u.get('u_latitude'), state.latitude * Math.PI / 180);
+      // 单位是度：着色器里自己调 radians()，这里再转一次会让星位按纬度 0.6° 渲染
+      gl.uniform1f(u.get('u_latitude'), state.latitude);
       gl.uniform1f(u.get('u_siderealTime'), state.siderealTime);
       gl.uniform1f(u.get('u_pixelRatio'), state.pixelRatio);
       gl.uniform1f(u.get('u_starGain'), state.starGain);

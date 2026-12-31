@@ -87,7 +87,7 @@ export function createRenderer(canvas) {
     starsPass.render(celestialTarget, state);
 
     // 3) 体积云：1/4 分辨率光线步进
-    cloudsPass.render(cloudTarget, state);
+    cloudsPass.render(cloudTarget, state, { sky: skyTarget.texture });
 
     // 4) 地形与水面：全分辨率，叠加在最上层
     terrainPass.render(terrainTarget, state, {
@@ -116,6 +116,7 @@ export function createRenderer(canvas) {
     gl.uniform1f(u.get('u_gamma'), state.gamma);
     gl.uniform1f(u.get('u_saturation'), state.saturation);
     gl.uniform1f(u.get('u_highlightWhite'), state.highlightWhite);
+    gl.uniform1i(u.get('u_debugChannel'), state.debugChannel || 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
   }

@@ -146,9 +146,11 @@ void main() {
   color *= smoothstep(-0.03, 0.015, rd.y);
 
   bool debug = u_debugChannel != 0;
-  if (u_debugChannel == 1) color = milkyWayColor * u_exposure;
-  else if (u_debugChannel == 2) color = sunColor;
-  else if (u_debugChannel == 3) color = moonColor;
+  // 调试通道输出的是 HDR 辐亮度：合成阶段会再乘一次曝光，
+  // 显示域的数值（日月盘）必须先除回曝光，否则调试视图会过曝 350 倍
+  if (u_debugChannel == 1) color = milkyWayColor;
+  else if (u_debugChannel == 2) color = sunColor / u_exposure;
+  else if (u_debugChannel == 3) color = moonColor / u_exposure;
 
   // 圆盘在显示域，除以曝光交回 HDR 缓冲（合成阶段会乘回来）
   outColor = vec4(max(color, vec3(0.0)) / (debug ? 1.0 : u_exposure), 1.0);
